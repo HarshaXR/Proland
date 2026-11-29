@@ -49,7 +49,7 @@
   "author": "HarshaXR",
   "repository": {
     "type": "git",
-    "url": "https://github.com/HarshaXR/proland.git"
+    "url": "https://github.com/HarshaXR/Proland.git"
   },
   "build": {
     "appId": "dev.proland.island",
@@ -86,7 +86,7 @@
       {
         "provider": "github",
         "owner": "HarshaXR",
-        "repo": "proland",
+        "repo": "Proland",
         "releaseType": "release"
       }
     ]
