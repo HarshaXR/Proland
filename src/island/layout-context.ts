@@ -10,3 +10,6 @@ export const useLayout = () => useContext(LayoutContext);
 
 /** Sent by the click-through hook whenever the pointer moves onto or off the island. */
 export const HOVER_EVENT = "proland:hover";
+
+/** The element under the pointer on the island, updated as it moves. */
+export const hoverTarget: { el: Element | null } = { el: null };

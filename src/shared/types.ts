@@ -51,6 +51,9 @@ export interface MediaState {
   canSeek: boolean;
   /** Cover art as a data URL. */
   art: string | null;
+  /** Windows' id for the app playing, and its icon as a data URL. */
+  appId?: string;
+  appIcon?: string | null;
 }
 
 /** An AI coding agent seen on this PC. */
@@ -95,6 +98,30 @@ export interface DisplaySettings {
   openSpeed: number;
   /** Applets left off the island's Applets page. */
   hiddenApplets: string[];
+  /** Start Proland when you sign in to Windows. */
+  launchAtLogin: boolean;
+  /** Live activities: volume and brightness on the island (and Windows' own pop-up hidden). */
+  liveVolume: boolean;
+  /** Live activities: a notice when the network connects, changes or drops. */
+  liveNetwork: boolean;
+  /** The pill's width at rest, px, in island style. */
+  pillWidth: number;
+  /** The pill's distance from the top of the screen, px, in island style. */
+  pillTop: number;
+  /** The notch's width at rest, px, in notch style. */
+  notchWidth: number;
+  /** Live activities: Caps Lock turning on or off. */
+  liveCaps: boolean;
+  /** Live activities: a Bluetooth device connecting or disconnecting. */
+  liveBluetooth: boolean;
+  /** Live activities: charging, low battery, fully charged. */
+  liveBattery: boolean;
+  /** How large the opened island is drawn, 1 being its own size. */
+  expandedScale: number;
+  /** The opened island's shadow, as a share of its usual strength (0 to 2). */
+  shadowStrength: number;
+  /** An aurora in the cover's colours behind the player, the lyrics and the closed pill. */
+  playerAurora: boolean;
 }
 
 export interface NetState {
@@ -188,6 +215,18 @@ export interface UpdateState {
   current: string;
 }
 
+/** A file kept in the island's tray: referenced where it is, not copied. */
+export interface TrayFile {
+  id: string;
+  path: string;
+  name: string;
+  size: number | null;
+  folder: boolean;
+  /** A thumbnail or the file's icon, as a data URL. */
+  thumb: string | null;
+  addedAt: number;
+}
+
 export interface AppState {
   timers: Timer[];
   alarms: Alarm[];
@@ -202,6 +241,11 @@ export interface AppState {
   cameras: Camera[];
   todos: Todo[];
   osd: Osd | null;
+  tray: TrayFile[];
+  caps: { on: boolean; at: number } | null;
+  bluetooth: { name: string; connected: boolean; at: number } | null;
+  /** A focus session: Do Not Disturb on until it ends. */
+  focus: { endsAt: number; duration: number } | null;
   update: UpdateState;
   usage: { claude: AgentUsage | null; codex: AgentUsage | null };
   lyrics: Lyrics | null;
@@ -225,6 +269,11 @@ export type Action =
   | { type: "stopwatch:start" }
   | { type: "lyrics:fetch" }
   | { type: "update:check" }
+  | { type: "tray:add"; paths: string[] }
+  | { type: "tray:remove"; id: string }
+  | { type: "tray:clear" }
+  | { type: "focus:start"; minutes: number }
+  | { type: "focus:stop" }
   | { type: "update:install" }
   | { type: "todo:set"; todos: Todo[] }
   | { type: "usage:refresh" }
@@ -240,6 +289,14 @@ export interface Bridge {
   onState(listener: (state: AppState) => void): () => void;
   /** Island window only: whether the cursor is over something clickable. */
   setInteractive(interactive: boolean): void;
+  /** The local path of a file dropped on the page. */
+  pathForFile(file: File): string;
+  /** Island window only: drag a tray file out as a real file. */
+  startDrag(file: string): void;
+  /** Island window only: called when a drag out of the tray has ended. */
+  onDragEnd(listener: () => void): () => void;
+  /** Island window only: let a file's drag image draw above the island while dragging. */
+  setDragging(dragging: boolean): void;
   /** Island window only: take the keyboard while open. */
   focusIsland(): void;
   /** Island window only: give the keyboard back once closed. */

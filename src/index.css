@@ -134,3 +134,24 @@
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) { .settings-enter { animation: none; } }
+
+/* macOS sliders: a thin track filled to the value, a white knob with a soft shadow. */
+.mac-range { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; cursor: pointer; }
+.mac-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #d1d1d6 var(--fill, 0%), rgba(255, 255, 255, 0.14) var(--fill, 0%));
+}
+.mac-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease-out;
+}
+.mac-range:active::-webkit-slider-thumb { transform: scale(1.08); }
+.mac-range:focus-visible { outline: none; }
+.mac-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.35); }

@@ -6,7 +6,12 @@ import cameraIcon from "@/assets/applets/camera.png";
 import filesIcon from "@/assets/applets/files.png";
 import stopwatchIcon from "@/assets/applets/stopwatch.png";
 import timerIcon from "@/assets/applets/timer.png";
+import settingsIcon from "@/assets/applets/settings.png";
+import agentsIcon from "@/assets/applets/agents.png";
+import focusIcon from "@/assets/applets/focus.png";
+import proaiIcon from "@/assets/applets/proai.png";
 import todoIcon from "@/assets/applets/todo.png";
+import Aurora from "@/components/reactbits/aurora";
 import { Glyph } from "@/components/islandcn/glyph";
 import { glyphFrom, MusicGlyph, PlayerBackGlyph, PlayerForwardGlyph, PlayerPauseGlyph, PlayerPlayGlyph, TimerGlyph } from "@/components/islandcn/glyphs";
 import { IslandButton, IslandRoundButton } from "@/components/islandcn/island-button";
@@ -16,7 +21,7 @@ import { MetricRow } from "@/components/islandcn/metric";
 import { PlayerControls, PlayerMeter, PlayerTitle } from "@/components/islandcn/now-playing-activity";
 import { islandAccent, islandFont, islandInk, tint } from "@/components/islandcn/theme";
 import type { ExpandedContent } from "@/lib/island";
-import type { Agent, AgentUsage, AppState, Camera, Lyrics, MediaState, NetState, Todo } from "@/shared/types";
+import type { Agent, AgentUsage, AppState, Camera, Lyrics, MediaState, NetState, Todo, TrayFile } from "@/shared/types";
 import { dispatch, formatDuration, mediaPositionAt } from "@/shared/use-app-state";
 
 import { AgentLogo, UsageRing } from "./agent-logo";
@@ -24,14 +29,18 @@ import { AlbumCover } from "./album-cover";
 import { CameraCard } from "./camera-card";
 import { LyricsView } from "./lyrics-view";
 import { NetworkIcon } from "./network-icon";
+import { CalculatorDisplay, CalculatorIcon, CalculatorPad } from "./calculator";
+import { MeterDots } from "./meter-dots";
+import { PlayerTimeRow, ScrubBar } from "./scrub-bar";
 import { TimerDial } from "./timer-dial";
 import { TodoList } from "./todo-list";
+import { TrayGrid } from "./tray-island";
 
 export const PAGES = ["music", "agents", "applets"] as const;
 export type PageName = (typeof PAGES)[number];
 
-/** The drawer: four to a row, Network and To Do starting the second. */
-export const APPLETS = ["timer", "stopwatch", "camera", "files", "network", "todo"] as const;
+/** The drawer: four to a row; Settings is always last and can't be hidden. */
+export const APPLETS = ["timer", "stopwatch", "agents", "camera", "files", "network", "todo", "focus", "calculator", "proai", "settings"] as const;
 export type AppletName = (typeof APPLETS)[number];
 
 const AgentGlyph = glyphFrom("AgentGlyph", SparklesIcon, { parts: "fill" });
@@ -58,23 +67,29 @@ export const agentColor = (agent: Agent | undefined) => (agent ? (agentColors[ag
 /** An applet's icon at any size: the artwork for the four, a drawn one for Network. */
 const appletIcon = (name: AppletName, size: number): ReactNode => {
   if (name === "network") return <NetworkIcon size={size} />;
-  const src = { timer: timerIcon, stopwatch: stopwatchIcon, camera: cameraIcon, files: filesIcon, todo: todoIcon }[name];
+  if (name === "calculator") return <CalculatorIcon size={size} />;
+  const src = { timer: timerIcon, stopwatch: stopwatchIcon, camera: cameraIcon, files: filesIcon, todo: todoIcon, focus: focusIcon, proai: proaiIcon, agents: agentsIcon, settings: settingsIcon }[name];
   return <img src={src} alt="" width={size} height={size} draggable={false} style={{ display: "block", width: size, height: size }} />;
 };
 
 const applets: Record<AppletName, { label: string; soon?: boolean }> = {
   timer: { label: "Timer" },
   stopwatch: { label: "Stopwatch" },
+  agents: { label: "Agents" },
   camera: { label: "Camera" },
-  files: { label: "File tray", soon: true },
+  files: { label: "File tray" },
   network: { label: "Network" },
   todo: { label: "To Do" },
+  focus: { label: "Focus" },
+  calculator: { label: "Calculator" },
+  proai: { label: "ProAI" },
+  settings: { label: "Settings" },
 };
 
 /** An open applet's body, held clear of the island's rounded edges. */
 const AppletBody = ({ children, gap = 10 }: { children: ReactNode; gap?: number }) => (
   <ExpandedBottom reach="inset" gap={0}>
-    <div style={{ display: "grid", gap, padding: "4px 12px 10px" }}>{children}</div>
+    <div style={{ display: "grid", gap, padding: "4px 12px 12px" }}>{children}</div>
   </ExpandedBottom>
 );
 
@@ -106,15 +121,15 @@ const LyricsButton = ({ open, color, onToggle }: { open: boolean; color: string;
     style={{
       appearance: "none",
       flex: "none",
-      width: 18,
-      height: 18,
-      borderRadius: 5,
+      width: 20,
+      height: 20,
+      borderRadius: 6,
       padding: 0,
       cursor: "pointer",
       display: "grid",
       placeItems: "center",
       fontFamily: islandFont,
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: 700,
       lineHeight: 1,
       border: open ? "none" : `1.25px solid ${islandInk.secondary}`,
@@ -128,14 +143,28 @@ const LyricsButton = ({ open, color, onToggle }: { open: boolean; color: string;
 );
 
 /** Title and artist as the player sets them, with the lyrics button after the title. */
+/** How far the player sits below where the preset puts it. */
+const PLAYER_DROP = 8;
+
+/**
+ * Light behind the player in the cover's colours: an aurora rising from the island's bottom edge to
+ * just under the controls. The island's shape clips it.
+ */
+const PlayerAurora = ({ colors, playing }: { colors: string[]; playing: boolean }) => (
+  <div aria-hidden="true" style={{ position: "absolute", left: -48, right: -48, top: -18, bottom: -40, zIndex: 0, pointerEvents: "none", opacity: 0.62 }}>
+    {/* Faster and busier than the component's defaults: taller waves, smaller shapes, two curtains. */}
+    <Aurora colorStops={colors} direction="bottom" height={0.52} amplitude={1.6} scale={1.5} layers={2} blend={0.6} glow={0.9} speed={playing ? 1.4 : 0.2} brightness={0.95} mouseInteraction={false} intro={false} persistKey="player" />
+  </div>
+);
+
 const TitleWithLyrics = ({ title, artist, lyricsOpen, color, onToggle }: { title: string; artist: string; lyricsOpen: boolean; color: string; onToggle: () => void }) => {
   const text = { fontSize: 16, lineHeight: "20px", letterSpacing: 0 } as const satisfies CSSProperties;
   return (
-    <div style={{ width: 640, maxWidth: "100%", display: "grid", minWidth: 0, textAlign: "left", paddingLeft: 4.8, marginTop: -5.1 }}>
+    <div style={{ width: 640, maxWidth: "100%", display: "grid", minWidth: 0, textAlign: "left", paddingLeft: 4.8, marginTop: -5.1 + PLAYER_DROP }}>
       <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
         <ExpandedTitle style={{ ...text, minWidth: 0 }}>{title}</ExpandedTitle>
         {/* Lowered: level with the title it sat under the island's top edge and lost its top. */}
-        <span style={{ position: "relative", top: 5, flex: "none" }}>
+        <span style={{ flex: "none", display: "flex" }}>
           <LyricsButton open={lyricsOpen} color={color} onToggle={onToggle} />
         </span>
       </div>
@@ -168,8 +197,8 @@ const MiniProgress = ({ media, color }: { media: MediaState; color: string }) =>
   const mediaRef = useRef(media);
   mediaRef.current = media;
   useEffect(() => {
-    let frame = 0;
     let lastSecond = -1;
+    // A timer, not animation frames, which Windows can pause for the island's window.
     const tick = () => {
       const m = mediaRef.current;
       const pos = mediaPositionAt(m, Date.now());
@@ -179,17 +208,17 @@ const MiniProgress = ({ media, color }: { media: MediaState; color: string }) =>
         lastSecond = second;
         setNow(Date.now());
       }
-      frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    tick();
+    const timer = window.setInterval(tick, 50);
+    return () => window.clearInterval(timer);
   }, []);
   const pos = mediaPositionAt(media, now);
   const time = { fontFamily: islandFont, fontSize: 10, color: "#898989", fontVariantNumeric: "tabular-nums" } as const;
   return (
     <div style={{ display: "grid", gap: 4 }}>
-      <div style={{ height: 4, borderRadius: 2, background: "rgba(255,255,255,0.2)", overflow: "hidden" }}>
-        <div ref={bar} style={{ height: "100%", width: 0, borderRadius: 2, background: color }} />
+      <div style={{ margin: "-9px 0" }}>
+        <ScrubBar media={media} color={color} height={4} />
       </div>
       <div style={{ display: "flex", justifyContent: "space-between" }}>
         <span style={time}>{formatDuration(pos)}</span>
@@ -200,21 +229,23 @@ const MiniProgress = ({ media, color }: { media: MediaState; color: string }) =>
 };
 
 /** Wide view: the media widget on the left, a hairline, synced lyrics on the right. */
-const lyricsLayout = (media: MediaState, lyrics: Lyrics | null, color: string, toggle: () => void): ExpandedContent => {
+const lyricsLayout = (media: MediaState, lyrics: Lyrics | null, color: string, toggle: () => void, aurora: string[] | null): ExpandedContent => {
   const seed = `${media.title} ${media.artist}`;
   return {
     bottom: (
       <ExpandedBottom reach="inset" gap={0}>
-        <div style={{ display: "grid", gridTemplateColumns: "172px 1px minmax(0, 1fr)", gap: 16, alignItems: "stretch" }}>
+        <div style={{ position: "relative" }}>
+        {aurora ? <PlayerAurora colors={aurora} playing={media.playing} /> : null}
+        <div style={{ position: "relative", zIndex: 1, display: "grid", gridTemplateColumns: "172px 1px minmax(0, 1fr)", gap: 16, alignItems: "stretch" }}>
           <div style={{ display: "grid", gap: 10, alignContent: "start", minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-              <AlbumCover trackKey={`${media.app}|${media.title}|${media.artist}`} seed={seed} src={media.art ?? undefined} playing={media.playing} size={52} inset={false} />
+              <AlbumCover trackKey={`${media.app}|${media.title}|${media.artist}`} seed={seed} src={media.art ?? undefined} playing={media.playing} size={52} inset={false} badge={media.appIcon} badgeLabel={media.app} />
               <div style={{ display: "grid", minWidth: 0, gap: 1 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                   <span style={{ ...ellipsis, fontFamily: islandFont, fontSize: 14, fontWeight: 600, color: islandInk.primary }}>{media.title}</span>
                   <LyricsButton open color={color} onToggle={toggle} />
                 </div>
-                <span style={{ ...ellipsis, fontFamily: islandFont, fontSize: 12, color: "#898989" }}>{media.artist || media.app}</span>
+                <span style={{ ...ellipsis, fontFamily: islandFont, fontSize: 12, color: "#898989" }}>{media.artist || "Unknown artist"}</span>
               </div>
             </div>
             <MiniProgress media={media} color={color} />
@@ -222,6 +253,7 @@ const lyricsLayout = (media: MediaState, lyrics: Lyrics | null, color: string, t
           </div>
           <div style={{ background: "rgba(255,255,255,0.14)", borderRadius: 1 }} />
           <LyricsView lyrics={lyrics} media={media} accent={color} />
+        </div>
         </div>
       </ExpandedBottom>
     ),
@@ -235,7 +267,7 @@ const musicPage = (ctx: PageContext): ExpandedContent => {
     return {
       leading: <EmptyCover />,
       center: <PlayerTitle title="No media" artist="Nothing is playing" />,
-      trailing: <PlayerMeter color={islandInk.tertiary} size="expanded" active={false} />,
+      trailing: <MeterDots color={islandInk.tertiary} />,
       bottom: (
         <div style={{ opacity: 0.32, pointerEvents: "none" }} aria-hidden="true">
           <PlayerControls playback={{ kind: "paused", position: 0 }} duration={1} onToggle={noop} onPrevious={noop} onNext={noop} />
@@ -243,15 +275,29 @@ const musicPage = (ctx: PageContext): ExpandedContent => {
       ),
     };
   }
-  if (ctx.lyricsOpen) return lyricsLayout(media, ctx.lyrics, artColor, ctx.toggleLyrics);
+  if (ctx.lyricsOpen) return lyricsLayout(media, ctx.lyrics, artColor, ctx.toggleLyrics, ctx.aurora ? ctx.artPalette : null);
   const seed = `${media.title} ${media.artist}`;
   const playback = media.playing ? { kind: "playing" as const, startedAt: media.updated - media.position } : { kind: "paused" as const, position: media.position };
   return {
-    leading: <AlbumCover trackKey={`${media.app}|${media.title}|${media.artist}`} seed={seed} src={media.art ?? undefined} playing={media.playing} />,
-    center: <TitleWithLyrics title={media.title} artist={media.artist ? `${media.artist} · ${media.app}` : media.app} lyricsOpen={false} color={artColor} onToggle={ctx.toggleLyrics} />,
-    trailing: <PlayerMeter color={artColor} size="expanded" active={media.playing} />,
+    leading: (
+      <div style={{ paddingTop: PLAYER_DROP }}>
+        <AlbumCover trackKey={`${media.app}|${media.title}|${media.artist}`} seed={seed} src={media.art ?? undefined} playing={media.playing} badge={media.appIcon} badgeLabel={media.app} />
+      </div>
+    ),
+    center: <TitleWithLyrics title={media.title} artist={media.artist || "Unknown artist"} lyricsOpen={false} color={artColor} onToggle={ctx.toggleLyrics} />,
+    trailing: (
+      <div style={{ paddingTop: PLAYER_DROP }}>
+        {media.playing ? <PlayerMeter color={artColor} size="expanded" active /> : <MeterDots color={artColor} />}
+      </div>
+    ),
     bottom: (
-      <div className="proland-player">
+      <div className="proland-player" style={{ position: "relative", paddingTop: PLAYER_DROP }}>
+      {ctx.aurora ? <PlayerAurora colors={ctx.artPalette} playing={media.playing} /> : null}
+      <div style={{ position: "relative", zIndex: 1 }}>
+      {/* The time row: in place of the preset's (hidden in CSS), with the scrubber, on one clock. */}
+      <div style={{ position: "absolute", zIndex: 2, top: 6.3 + 7 - 11, left: 3.9, right: 5.2 }}>
+        <PlayerTimeRow media={media} />
+      </div>
       <PlayerControls
         playback={playback}
         duration={Math.max(1000, media.duration)}
@@ -259,6 +305,7 @@ const musicPage = (ctx: PageContext): ExpandedContent => {
         onPrevious={media.canPrev ? () => dispatch({ type: "media:prev" }) : undefined}
         onNext={media.canNext ? () => dispatch({ type: "media:next" }) : undefined}
       />
+      </div>
       </div>
     ),
   };
@@ -483,7 +530,7 @@ const agentsPage = (ctx: PageContext): ExpandedContent => {
 
 // --- Applets ---------------------------------------------------------------------------------
 
-const ICON = 62;
+const ICON = 60;
 
 /** A drawer icon: the applet's artwork, its name under it. */
 const AppIcon = ({ name, onOpen }: { name: AppletName; onOpen: () => void }) => {
@@ -497,7 +544,7 @@ const AppIcon = ({ name, onOpen }: { name: AppletName; onOpen: () => void }) => 
       style={{ appearance: "none", border: 0, background: "transparent", padding: 0, cursor: "pointer", display: "grid", justifyItems: "center", gap: 5, color: islandInk.primary }}
     >
       <span style={{ opacity: a.soon ? 0.5 : 1 }}>{appletIcon(name, ICON)}</span>
-      <span style={{ fontFamily: islandFont, fontSize: 12, fontWeight: 600, lineHeight: "14px", opacity: a.soon ? 0.5 : 1 }}>{a.label}</span>
+      <span style={{ fontFamily: islandFont, fontSize: 11.5, fontWeight: 600, lineHeight: "14px", whiteSpace: "nowrap", opacity: a.soon ? 0.5 : 1 }}>{a.label}</span>
     </button>
   );
 };
@@ -510,8 +557,8 @@ const appletsPage = (open: (name: AppletName) => void, hidden: string[]): Expand
   ),
   bottom: (
     <ExpandedBottom reach="inset" gap={0}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", rowGap: 12, columnGap: 8, paddingTop: 2 }}>
-        {APPLETS.filter((name) => !hidden.includes(name)).map((name) => (
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", rowGap: 12, columnGap: 4, paddingTop: 2 }}>
+        {APPLETS.filter((name) => name === "settings" || !hidden.includes(name)).map((name) => (
           <AppIcon key={name} name={name} onOpen={() => open(name)} />
         ))}
       </div>
@@ -615,6 +662,62 @@ const todoApplet = (onBack: () => void, todos: Todo[]): ExpandedContent => ({
   ),
 });
 
+const focusApplet = (onBack: () => void): ExpandedContent => ({
+  leading: <AppletHeader name="focus" onBack={onBack} />,
+  trailing: (
+    <SensorRow align="end">
+      <Caption>Turns on Do Not Disturb</Caption>
+    </SensorRow>
+  ),
+  bottom: (
+    <AppletBody>
+      <TimerDial accent="#c7c7cc" noun="focus session" initial={25} onStart={(minutes) => dispatch({ type: "focus:start", minutes })} />
+    </AppletBody>
+  ),
+});
+
+const calculatorApplet = (onBack: () => void): ExpandedContent => ({
+  leading: <AppletHeader name="calculator" onBack={onBack} />,
+  trailing: (
+    <SensorRow align="end">
+      <CalculatorDisplay />
+    </SensorRow>
+  ),
+  bottom: (
+    <AppletBody gap={0}>
+      <CalculatorPad />
+    </AppletBody>
+  ),
+});
+
+const proaiApplet = (onBack: () => void): ExpandedContent => ({
+  leading: <AppletHeader name="proai" onBack={onBack} />,
+  bottom: (
+    <AppletBody>
+      <div style={{ display: "grid", justifyItems: "center", gap: 10, padding: "8px 0 4px", textAlign: "center" }}>
+        {appletIcon("proai", 52)}
+        <span style={{ fontFamily: islandFont, fontSize: 16, fontWeight: 600, lineHeight: "21px", color: islandInk.primary }}>ProAI is only available with Proland MAX.</span>
+      </div>
+    </AppletBody>
+  ),
+});
+
+const filesApplet = (onBack: () => void, tray: TrayFile[]): ExpandedContent => ({
+  leading: <AppletHeader name="files" onBack={onBack} />,
+  trailing: tray.length ? (
+    <SensorRow align="end">
+      <IslandButton size="compact" fill={false} onPress={() => dispatch({ type: "tray:clear" })}>
+        Clear
+      </IslandButton>
+    </SensorRow>
+  ) : null,
+  bottom: (
+    <AppletBody>
+      <TrayGrid files={tray} />
+    </AppletBody>
+  ),
+});
+
 const soonApplet = (name: AppletName, onBack: () => void): ExpandedContent => ({
   leading: <AppletHeader name={name} onBack={onBack} />,
   bottom: (
@@ -628,13 +731,13 @@ const soonApplet = (name: AppletName, onBack: () => void): ExpandedContent => ({
 // --- Page dots -------------------------------------------------------------------------------
 
 /** The page dots, alone in a small black pill. */
-export const PageDots = ({ page, onSelect }: { page: number; onSelect: (i: number) => void }) => (
+export const PageDots = ({ page, names = [...PAGES], onSelect }: { page: number; names?: string[]; onSelect: (i: number) => void }) => (
   <div style={{ display: "flex", alignItems: "center", gap: 5, height: 16, padding: "0 7px", borderRadius: 8, background: "#000" }}>
-    {PAGES.map((name, i) => (
+    {names.map((name, i) => (
       <button
         key={name}
         type="button"
-        aria-label={`${name} page`}
+        aria-label={name === "current" ? "Current activity" : `${name} page`}
         aria-current={i === page}
         onClick={() => onSelect(i)}
         style={{
@@ -659,6 +762,10 @@ export interface PageContext {
   media: MediaState;
   /** The colour taken from the cover, for the visualiser and the lyrics. */
   artColor: string;
+  /** Three of the cover's colours, for the light behind the player. */
+  artPalette: string[];
+  /** The aurora behind the player (Settings, Island). */
+  aurora: boolean;
   lyrics: Lyrics | null;
   lyricsOpen: boolean;
   toggleLyrics: () => void;
@@ -675,6 +782,7 @@ export interface PageContext {
   todos: Todo[];
   /** Applets turned off in Settings. */
   hiddenApplets: string[];
+  tray: TrayFile[];
 }
 
 export const pageContent = (name: PageName, ctx: PageContext): ExpandedContent => {
@@ -685,6 +793,10 @@ export const pageContent = (name: PageName, ctx: PageContext): ExpandedContent =
     if (ctx.applet === "camera") return allRegions(cameraApplet(back, ctx.cameras));
     if (ctx.applet === "network") return allRegions(networkApplet(back, ctx.net));
     if (ctx.applet === "todo") return allRegions(todoApplet(back, ctx.todos));
+    if (ctx.applet === "files") return allRegions(filesApplet(back, ctx.tray));
+    if (ctx.applet === "focus") return allRegions(focusApplet(back));
+    if (ctx.applet === "calculator") return allRegions(calculatorApplet(back));
+    if (ctx.applet === "proai") return allRegions(proaiApplet(back));
     return allRegions(soonApplet(ctx.applet, back));
   }
   switch (name) {

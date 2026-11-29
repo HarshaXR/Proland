@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("proland", {
   getState: () => ipcRenderer.invoke("state:get"),
@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld("proland", {
   },
   setInteractive: (interactive) => ipcRenderer.send("island:interactive", interactive),
   focusIsland: () => ipcRenderer.send("island:focus"),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  startDrag: (file) => ipcRenderer.send("tray:drag", file),
+  onDragEnd: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on("tray:drag-end", wrapped);
+    return () => ipcRenderer.removeListener("tray:drag-end", wrapped);
+  },
+  setDragging: (dragging) => ipcRenderer.send("island:dragging", dragging),
   releaseIsland: () => ipcRenderer.send("island:release"),
   onBlur: (listener) => {
     const wrapped = () => listener();

@@ -33,7 +33,8 @@ export const NotchJoin = ({ radius }: { radius: number }) => {
       const shapes = svg ? svg.querySelectorAll(":scope > path") : null;
       let d = "";
       if (shapes && shapes.length >= 3) {
-        d = join(shapes[0].getBoundingClientRect()) + join(shapes[2].getBoundingClientRect());
+        // Only the notch itself joins the edge: a second activity's capsule stays a free pill.
+        d = join(shapes[0].getBoundingClientRect());
       }
       if (d !== last && path.current) {
         path.current.setAttribute("d", d);

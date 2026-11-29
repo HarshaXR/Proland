@@ -11,6 +11,7 @@ import { ProgressRing } from "./progress-ring";
 import { islandAccent, islandInk, islandSize, tint } from "./theme";
 import { TickingTime, type TickingTimeSource } from "./ticking-time";
 import { useActivity, useLatest } from "./use-activity";
+import { RollingClock } from "@/island/rolling-clock";
 
 /** A running timer counts down to `endsAt`; a paused one holds `remaining`. */
 export type TimerState = { kind: "running"; endsAt: number } | { kind: "paused"; remaining: number };
@@ -113,11 +114,11 @@ export const TimerActivity = ({
     const time = (size: "compact" | "expanded") =>
       size === "compact" ? (
         <CompactText color={paused ? islandInk.secondary : accent}>
-          <TickingTime source={source} />
+          <RollingClock source={source} />
         </CompactText>
       ) : (
         <ExpandedValue color={paused ? islandInk.secondary : accent} style={{ marginBottom: -timerRow.valueTrim, ...(longTime ? { fontSize: timerRow.longValue } : null) }}>
-          <TickingTime source={source} />
+          <RollingClock source={source} />
         </ExpandedValue>
       );
     const buttons = (

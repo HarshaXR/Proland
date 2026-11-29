@@ -71,12 +71,12 @@ export const CameraCard = ({ cameras }: { cameras: Camera[] }) => {
     status === "starting" ? "Starting camera…" : status === "none" ? "No built-in camera found" : status === "denied" ? "Camera blocked: allow desktop apps in Windows camera privacy settings" : null;
 
   return (
-    <div style={{ display: "flex", justifyContent: "center", paddingTop: 4 }}>
+    <div style={{ paddingTop: 4 }}>
       <div
         style={{
           position: "relative",
-          width: WIDTH,
-          height: HEIGHT,
+          width: "100%",
+          aspectRatio: "16 / 9",
           borderRadius: 18,
           overflow: "hidden",
           background: "#111",

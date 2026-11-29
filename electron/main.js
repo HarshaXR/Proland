@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, screen, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, screen, shell, Tray } from "electron";
 import updater from "electron-updater";
 
 const { autoUpdater } = updater;
@@ -34,11 +34,15 @@ let state = {
   stopwatch: null,
   cameras: [],
   todos: [],
+  tray: [],
+  caps: null,
+  bluetooth: null,
+  focus: null,
   osd: null,
   update: { status: "idle", version: null, progress: 0, error: null, current: "" },
   usage: { claude: null, codex: null },
   lyrics: null,
-  settings: { shape: "island", notchRadius: 12, notchProtrusion: 0, hoverOpen: false, hoverDelay: 300, openSpeed: 1, hiddenApplets: [] },
+  settings: { shape: "island", notchRadius: 12, notchProtrusion: 0, hoverOpen: false, hoverDelay: 300, openSpeed: 1, hiddenApplets: [], launchAtLogin: false, liveVolume: true, liveNetwork: true, liveCaps: true, liveBluetooth: true, liveBattery: true, pillWidth: 95, pillTop: 14, notchWidth: 95, expandedScale: 1, shadowStrength: 1, playerAurora: true },
 };
 
 const load = () => {
@@ -46,6 +50,7 @@ const load = () => {
     const saved = JSON.parse(fs.readFileSync(statePath(), "utf8"));
     state.alarms = Array.isArray(saved.alarms) ? saved.alarms : [];
     state.todos = Array.isArray(saved.todos) ? saved.todos : [];
+    state.tray = Array.isArray(saved.tray) ? saved.tray.filter((f) => f?.path && fs.existsSync(f.path)).map((f) => ({ ...f, thumb: null })) : [];
     if (saved.settings && typeof saved.settings === "object") state.settings = { ...state.settings, ...saved.settings };
   } catch {
     // First run, or an unreadable file: start empty.
@@ -56,7 +61,7 @@ let saveTimer = null;
 const save = () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    fs.writeFile(statePath(), JSON.stringify({ alarms: state.alarms, settings: state.settings, todos: state.todos }), () => undefined);
+    fs.writeFile(statePath(), JSON.stringify({ alarms: state.alarms, settings: state.settings, todos: state.todos, tray: state.tray.map(({ thumb, ...f }) => f) }), () => undefined);
   }, 300);
 };
 
@@ -121,6 +126,7 @@ const onHelperLine = (line) => {
     }
     clearTimeout(inactiveTimer);
     mediaArtKey = msg.artKey;
+    const fresh = freshTimeline(msg);
     // Some players (Apple Music on the web) give Windows no track length: look it up instead.
     const reported = Math.max(0, msg.duration || 0);
     const lengthKey = `${msg.title}|${msg.artist}`;
@@ -129,13 +135,15 @@ const onHelperLine = (line) => {
       media: {
         active: true,
         app: appName(msg.app),
+        appId: msg.app || "",
+        appIcon: appIcons.get(msg.app) ?? null,
         title: msg.title || "",
         artist: msg.artist || "",
         album: msg.album || "",
         playing: !!msg.playing,
-        position: Math.max(0, msg.position || 0),
+        position: fresh.position,
         duration: Math.max(0, msg.duration || 0) || lengths.get(`${msg.title}|${msg.artist}`) || 0,
-        updated: msg.updated || Date.now(),
+        updated: fresh.updated,
         canNext: !!msg.canNext,
         canPrev: !!msg.canPrev,
         canSeek: !!msg.canSeek,
@@ -146,9 +154,23 @@ const onHelperLine = (line) => {
     // The first reading after the helper starts is where things are, not a change.
     const first = !volumeSeen;
     volumeSeen = true;
-    if (!first) set({ osd: { kind: "volume", level: msg.level, muted: !!msg.muted, at: Date.now() } });
+    if (!first && state.settings.liveVolume) set({ osd: { kind: "volume", level: msg.level, muted: !!msg.muted, at: Date.now() } });
   } else if (msg.t === "brightness") {
-    if (!msg.initial) set({ osd: { kind: "brightness", level: msg.level, muted: false, at: Date.now() } });
+    if (!msg.initial && state.settings.liveVolume) set({ osd: { kind: "brightness", level: msg.level, muted: false, at: Date.now() } });
+  } else if (msg.t === "caps") {
+    if (!msg.initial && state.settings.liveCaps !== false) set({ caps: { on: !!msg.on, at: Date.now() } });
+  } else if (msg.t === "bluetooth") {
+    const now = Array.isArray(msg.devices) ? msg.devices : msg.devices ? [msg.devices] : [];
+    if (!msg.initial && state.settings.liveBluetooth !== false) {
+      const joined = now.find((d) => !btDevices.includes(d));
+      const left = btDevices.find((d) => !now.includes(d));
+      if (joined) set({ bluetooth: { name: joined, connected: true, at: Date.now() } });
+      else if (left) set({ bluetooth: { name: left, connected: false, at: Date.now() } });
+    }
+    btDevices = now;
+  } else if (msg.t === "appicon") {
+    if (msg.data) appIcons.set(msg.app, msg.data);
+    if (state.media.active && state.media.appId === msg.app) set({ media: { ...state.media, appIcon: msg.data ?? null } });
   } else if (msg.t === "cameras") {
     set({ cameras: Array.isArray(msg.list) ? msg.list : msg.list ? [msg.list] : [] });
   } else if (msg.t === "agents") {
@@ -156,8 +178,30 @@ const onHelperLine = (line) => {
   }
 };
 let mediaArtKey = "";
+let btDevices = [];
+const appIcons = new Map();
 let volumeSeen = false;
 let inactiveTimer = null;
+
+/**
+ * Some players (Apple Music on the web) keep reporting the last song's position after the next one
+ * starts. When the song changes but the reported position doesn't, that position is stale: start
+ * the new song from 0 at the moment it changed, until the player reports a new position.
+ */
+const timeline = { track: "", key: "", stale: "", startedAt: 0 };
+const freshTimeline = (msg) => {
+  const track = `${msg.title}|${msg.artist}`;
+  const key = `${msg.position}|${msg.updated}`;
+  if (track !== timeline.track) {
+    timeline.stale = timeline.track && key === timeline.key ? key : "";
+    timeline.track = track;
+    timeline.startedAt = Date.now();
+  }
+  if (timeline.stale && key !== timeline.stale) timeline.stale = "";
+  timeline.key = key;
+  if (timeline.stale) return { position: 0, updated: timeline.startedAt };
+  return { position: Math.max(0, msg.position || 0), updated: msg.updated || Date.now() };
+};
 
 /** Track lengths looked up for players that report none, by "title|artist"; 0 while unknown. */
 const lengths = new Map();
@@ -188,6 +232,8 @@ const startHelper = () => {
       if (line) onHelperLine(line);
     }
   });
+  // Windows' own pop-up is hidden while the island shows volume and brightness instead.
+  helper.stdin.write(`suppress ${state.settings.liveVolume ? 1 : 0}\n`);
   helper.on("exit", () => {
     helper = null;
     if (!quitting) setTimeout(startHelper, 3000);
@@ -522,6 +568,29 @@ const unescapeXml = (t) =>
   );
 const attr = (attrs, name) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
 
+/** A <p>'s markup without its background-vocal spans (each may hold nested word spans). */
+const withoutBackground = (body) => {
+  let out = body;
+  for (;;) {
+    const start = out.search(/<span[^>]*ttm:role="x-bg"[^>]*>/);
+    if (start < 0) return out;
+    let depth = 0;
+    let i = start;
+    const tag = /<\/?span[^>]*>/g;
+    tag.lastIndex = start;
+    let m;
+    while ((m = tag.exec(out))) {
+      depth += m[0].startsWith("</") ? -1 : 1;
+      if (depth === 0) {
+        i = m.index + m[0].length;
+        break;
+      }
+    }
+    if (depth !== 0) return out.slice(0, start);
+    out = out.slice(0, start) + out.slice(i);
+  }
+};
+
 /**
  * Word-timed TTML into lines of words: each <p> is a line, each innermost <span> a word with its own
  * begin and end. Spaces between words may sit outside the spans, so the gaps are kept too.
@@ -531,7 +600,9 @@ const parseTtml = (ttml) => {
   for (const pm of String(ttml).matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/g)) {
     const t = clock(attr(pm[1], "begin"));
     const end = clock(attr(pm[1], "end"));
-    const body = pm[2];
+    // Backing vocals come wrapped in a span of their own (ttm:role="x-bg"): leave them out of the
+    // line, whose words they would otherwise interleave with.
+    const body = withoutBackground(pm[2]);
     const words = [];
     let last = 0;
     for (const sm of body.matchAll(/<span\b([^>]*)>([^<]*)<\/span>/g)) {
@@ -617,9 +688,21 @@ const fetchLyrics = async () => {
     const secs = (m.duration || lengths.get(key) || 0) / 1000;
     const byLength = [...found].sort((x, y) => Math.abs((x.duration ?? 0) - secs) - Math.abs((y.duration ?? 0) - secs));
     const best = (m.album && found.find((r) => r.albumName === m.album)) || (secs ? byLength[0] : found[0]) || null;
-    const meta = { title: m.title, artist: m.artist, album: m.album || best?.albumName || "", seconds: secs || best?.duration || 0 };
-
-    const words = await betterLyrics(meta);
+    // Better Lyrics only finds a song under its exact album and length, and LRCLIB lists the same
+    // song under several ("Short n' Sweet", "Short n' Sweet (Deluxe) (Dolby)"): try the likely ones.
+    const albums = [m.album, ...found.map((r) => r.albumName)]
+      .filter(Boolean)
+      .flatMap((a) => [a, a.replace(/\s*[([][^)\]]*[)\]]\s*$/g, "").replace(/\s*[([][^)\]]*[)\]]\s*$/g, "").trim()])
+      .filter((a, i, all) => a && all.indexOf(a) === i)
+      .slice(0, 4);
+    const lengths = [secs, ...found.map((r) => r.duration)].filter((d) => d > 0).map((d) => Math.round(d)).filter((d, i, all) => all.indexOf(d) === i).slice(0, 3);
+    let words = null;
+    tries: for (const album of albums.length ? albums : [""]) {
+      for (const seconds of lengths.length ? lengths : [0]) {
+        words = await betterLyrics({ title: m.title, artist: m.artist, album, seconds });
+        if (words) break tries;
+      }
+    }
     if (words?.some((l) => l.words?.length)) {
       result = { key, status: "synced", lines: words, plain: "", wordSynced: true, source: "Better Lyrics" };
     } else {
@@ -641,6 +724,52 @@ const fetchLyrics = async () => {
   }
   // The track may have moved on while this was in flight.
   if (`${state.media.title}|${state.media.artist}` === key) set({ lyrics: result });
+};
+
+// ---------------------------------------------------------------------------------------------
+// File tray: files dropped on the island, kept by reference (they stay where they are), with a
+// thumbnail each, ready to be dragged out again.
+
+const thumbFor = async (file) => {
+  try {
+    const img = await nativeImage.createThumbnailFromPath(file, { width: 160, height: 160 });
+    if (!img.isEmpty()) return img;
+  } catch {
+    // no shell thumbnail for this type: fall back to its icon
+  }
+  try {
+    return await app.getFileIcon(file, { size: "large" });
+  } catch {
+    return null;
+  }
+};
+
+const addToTray = async (paths) => {
+  const files = paths.filter((p) => typeof p === "string" && p && fs.existsSync(p) && !state.tray.some((f) => f.path === p));
+  if (!files.length) return;
+  const added = await Promise.all(
+    files.map(async (file) => {
+      const stat = fs.statSync(file);
+      const img = await thumbFor(file);
+      return { id: randomUUID(), path: file, name: path.basename(file), size: stat.isDirectory() ? null : stat.size, folder: stat.isDirectory(), thumb: img ? img.toDataURL() : null, addedAt: Date.now() };
+    }),
+  );
+  set({ tray: [...state.tray, ...added] });
+  save();
+};
+
+/** Thumbnails aren't saved: make them again after a restart. */
+const refreshTrayThumbs = async () => {
+  const tray = await Promise.all(state.tray.map(async (f) => (f.thumb ? f : { ...f, thumb: (await thumbFor(f.path))?.toDataURL() ?? null })));
+  set({ tray });
+};
+
+// ---------------------------------------------------------------------------------------------
+// Launch at login (the installed app only: the development build would register Electron itself).
+
+const applyLaunchAtLogin = () => {
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({ openAtLogin: !!state.settings.launchAtLogin });
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -762,6 +891,25 @@ const handle = (action) => {
     case "settings:update":
       set({ settings: { ...state.settings, ...action.patch } });
       save();
+      if ("launchAtLogin" in action.patch) applyLaunchAtLogin();
+      if ("liveVolume" in action.patch) helper?.stdin.write(`suppress ${state.settings.liveVolume ? 1 : 0}\n`);
+      break;
+    case "tray:add":
+      void addToTray(action.paths ?? []);
+      break;
+    case "tray:remove":
+      set({ tray: state.tray.filter((f) => f.id !== action.id) });
+      save();
+      break;
+    case "focus:start":
+      startFocus(action.minutes);
+      break;
+    case "focus:stop":
+      stopFocus(false);
+      break;
+    case "tray:clear":
+      set({ tray: [] });
+      save();
       break;
     case "todo:set":
       set({ todos: Array.isArray(action.todos) ? action.todos.slice(0, 200) : [] });
@@ -804,8 +952,26 @@ const mediaPosition = () => {
 // Clock: timers that finish and alarms that come due
 
 const firedAt = new Map();
+// Focus mode: a session with Windows' notifications silenced (Do Not Disturb), restored after.
+const NOTIFY_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+const setDoNotDisturb = (on) =>
+  execFile("reg", ["add", NOTIFY_KEY, "/v", "NOC_GLOBAL_SETTING_TOASTS_ENABLED", "/t", "REG_DWORD", "/d", on ? "0" : "1", "/f"], { windowsHide: true }, () => undefined);
+
+const startFocus = (minutes) => {
+  const duration = Math.max(1, Math.min(240, Math.round(minutes))) * 60_000;
+  set({ focus: { endsAt: Date.now() + duration, duration } });
+  setDoNotDisturb(true);
+};
+const stopFocus = (finished) => {
+  if (!state.focus) return;
+  set({ focus: null });
+  setDoNotDisturb(false);
+  if (finished) ring("timer", "focus", "Focus session");
+};
+
 const tick = () => {
   const now = Date.now();
+  if (state.focus && state.focus.endsAt <= now) stopFocus(true);
   const done = state.timers.filter((t) => t.state.kind === "running" && t.state.endsAt <= now);
   if (done.length) {
     set({ timers: state.timers.filter((t) => !done.includes(t)) });
@@ -877,7 +1043,18 @@ let islandWin = null;
 let panelWin = null;
 let tray = null;
 
-const loadPage = (win, page) => (devUrl ? win.loadURL(`${devUrl}/${page}`) : win.loadFile(path.join(here, "../dist", page)));
+/**
+ * Loads a page at 100%. Chromium remembers zoom per site, and the island and Settings share one
+ * (127.0.0.1:5173 in development, the app's files when installed), so a zoom once set on either
+ * stuck to both: reset it on every load, and turn off pinch and Ctrl+wheel zoom.
+ */
+const loadPage = (win, page) => {
+  win.webContents.on("did-finish-load", () => {
+    win.webContents.setZoomFactor(1);
+    void win.webContents.setVisualZoomLevelLimits(1, 1);
+  });
+  return devUrl ? win.loadURL(`${devUrl}/${page}`) : win.loadFile(path.join(here, "../dist", page));
+};
 
 const placeIsland = () => {
   if (!islandWin) return;
@@ -901,6 +1078,7 @@ const createIsland = () => {
     hasShadow: false,
     show: false,
     backgroundColor: "#00000000",
+    icon: appIcon(),
     webPreferences: { preload: path.join(here, "preload.cjs"), backgroundThrottling: false },
   });
   islandWin.setAlwaysOnTop(true, "screen-saver");
@@ -920,8 +1098,9 @@ const createPanel = () => {
   panelWin = new BrowserWindow({
     width: 860,
     height: 620,
-    minWidth: 720,
-    minHeight: 480,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     title: "Proland Settings",
     show: false,
     autoHideMenuBar: true,
@@ -929,7 +1108,7 @@ const createPanel = () => {
     // A content-drawn title bar, as macOS settings have; Windows keeps its own window buttons.
     titleBarStyle: "hidden",
     titleBarOverlay: { color: "#00000000", symbolColor: "#c7c7cc", height: 40 },
-    icon: trayImage(64),
+    icon: appIcon(),
     webPreferences: { preload: path.join(here, "preload.cjs") },
   });
   panelWin.on("close", (event) => {
@@ -937,6 +1116,10 @@ const createPanel = () => {
       event.preventDefault();
       panelWin?.hide();
     }
+  });
+  panelWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
   });
   loadPage(panelWin, "panel.html");
 };
@@ -988,8 +1171,14 @@ const refreshTrayMenu = () => {
   );
 };
 
+/** The app icon, for windows, the taskbar and the tray. */
+const appIcon = () => {
+  const img = nativeImage.createFromPath(path.join(here, "icon.png"));
+  return img.isEmpty() ? trayImage(64) : img;
+};
+
 const createTray = () => {
-  tray = new Tray(trayImage(32));
+  tray = new Tray(appIcon().resize({ width: 32, height: 32 }));
   tray.setToolTip("Proland: click for Settings");
   refreshTrayMenu();
   tray.on("click", showPanel);
@@ -1000,6 +1189,7 @@ let quitting = false;
 app.on("second-instance", showPanel);
 app.on("before-quit", () => {
   quitting = true;
+  if (state.focus) setDoNotDisturb(false);
   helper?.stdin.end();
   helper?.kill();
 });
@@ -1019,6 +1209,24 @@ app.whenReady().then(() => {
   ipcMain.on("island:focus", () => {
     if (islandWin && !islandWin.isFocused()) islandWin.focus();
   });
+  // Dragging a tray file out of the island: a real file drag, to anywhere that takes files.
+  ipcMain.on("tray:drag", (event, file) => {
+    const item = state.tray.find((f) => f.path === file);
+    if (!item || !fs.existsSync(file)) return;
+    let icon = item.thumb ? nativeImage.createFromDataURL(item.thumb) : null;
+    icon = icon && !icon.isEmpty() ? icon.resize({ width: 64 }) : appIcon().resize({ width: 48, height: 48 });
+    islandWin?.setAlwaysOnTop(true, "floating");
+    try {
+      event.sender.startDrag({ file, icon });
+    } finally {
+      // On Windows the drag runs to its end inside startDrag; tell the island it's over.
+      islandWin?.setAlwaysOnTop(true, "screen-saver");
+      if (!event.sender.isDestroyed()) event.sender.send("tray:drag-end");
+    }
+  });
+  ipcMain.on("island:dragging", (_event, dragging) => {
+    islandWin?.setAlwaysOnTop(true, dragging ? "floating" : "screen-saver");
+  });
   ipcMain.on("island:release", () => {
     if (islandWin?.isFocused()) islandWin.blur();
   });
@@ -1033,6 +1241,8 @@ app.whenReady().then(() => {
 
   claudeBin = findClaude();
   setUpdate({ current: app.getVersion() });
+  applyLaunchAtLogin();
+  void refreshTrayThumbs();
   void checkForUpdates();
   setInterval(() => void checkForUpdates(), 6 * 60 * 60 * 1000);
   startHelper();

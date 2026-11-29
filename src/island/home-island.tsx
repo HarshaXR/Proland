@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Artwork } from "@/components/islandcn/artwork";
 import { Glyph } from "@/components/islandcn/glyph";
@@ -10,17 +11,24 @@ import { type ActivityOptions, useIsland } from "@/lib/island";
 import type { AppState } from "@/shared/types";
 import { dispatch } from "@/shared/use-app-state";
 
-import { useArtColor } from "./art-color";
+import Aurora from "@/components/reactbits/aurora";
 
-import { HOVER_EVENT, useLayout } from "./layout-context";
+import { useArtColor, useArtPalette } from "./art-color";
+import { BATTERY_ID, BLUETOOTH_ID, CAPS_ID } from "./live-islands";
+
+import { HOVER_EVENT, hoverTarget, useLayout } from "./layout-context";
 import { agentsShowDetail, type AppletName, PageDots, pageContent, PAGES } from "./pages";
+import { groupFor, useNotchFront } from "./notch-group";
 import { OSD_ID } from "./osd-island";
+import { PILL_HOVER_OPEN } from "./side-pill";
 import { useExpandedId } from "./use-expanded-id";
 
 const HOME = "home";
 
-/** A live activity takes the island from the pages; the home activity and the volume/brightness indicator do not. */
-const isLive = (a: { id: string }) => a.id !== HOME && a.id !== OSD_ID;
+/** Short notices that come and go without taking the island from the pages. */
+const TRANSIENT = new Set([HOME, OSD_ID, CAPS_ID, BLUETOOTH_ID, BATTERY_ID]);
+/** A live activity takes the island from the pages; the home activity and short notices do not. */
+const isLive = (a: { id: string }) => !TRANSIENT.has(a.id);
 const MUSIC_PAGE = PAGES.indexOf("music");
 const AGENTS_PAGE = PAGES.indexOf("agents");
 const APPLETS_PAGE = PAGES.indexOf("applets");
@@ -39,7 +47,7 @@ const pillBox = () => document.querySelector("[data-islandcn] > div > svg > path
  * The page dots in a small pill of their own. It sits tucked under the island and slides out
  * below it while the pages are open, following the island's bottom edge as it springs.
  */
-const DotsPill = ({ visible, page, onSelect }: { visible: boolean; page: number; onSelect: (i: number) => void }) => {
+const DotsPill = ({ visible, page, names, onSelect }: { visible: boolean; page: number; names: string[]; onSelect: (i: number) => void }) => {
   const el = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     let frame = 0;
@@ -69,8 +77,84 @@ const DotsPill = ({ visible, page, onSelect }: { visible: boolean; page: number;
           : "transform 220ms cubic-bezier(0.4, 0, 1, 1), opacity 160ms ease-in 60ms",
       }}
     >
-      <PageDots page={page} onSelect={onSelect} />
+      <PageDots page={page} names={names} onSelect={onSelect} />
     </div>
+  );
+};
+
+/** Strongest at the bottom edge, gone by halfway up. */
+const FROM_BOTTOM = "linear-gradient(to top, #000 0%, rgba(0,0,0,0.6) 30%, transparent 58%)";
+
+/**
+ * A layer inside the island's own stage, right after the black pill shape and before its content,
+ * so what is drawn in it sits on the black but under the cover art and the meter. Put back if the
+ * engine ever rebuilds its stage.
+ */
+const useLayerUnderContent = () => {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const layer = document.createElement("div");
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+    let timer = 0;
+    const place = () => {
+      const pill = document.querySelector("[data-islandcn] > div > svg");
+      if (pill && (layer.parentNode !== pill.parentNode || layer.previousSibling !== pill)) pill.after(layer);
+    };
+    place();
+    setHost(layer);
+    timer = window.setInterval(place, 500);
+    return () => {
+      window.clearInterval(timer);
+      layer.remove();
+    };
+  }, []);
+  return host;
+};
+
+/**
+ * While music plays and the island is closed, the cover's colours glow along its bottom edge: the
+ * same aurora as behind the open player, scaled to the pill. It is drawn on the black pill, under
+ * the cover art and the meter, and follows the pill as it moves.
+ */
+const MediaGlow = ({ visible, colors }: { visible: boolean; colors: string[] }) => {
+  const host = useLayerUnderContent();
+  const el = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    let frame = 0;
+    const loop = () => {
+      const box = pillBox();
+      const stage = el.current?.parentElement?.parentElement?.getBoundingClientRect();
+      if (box && stage && el.current) {
+        el.current.style.left = `${box.left - stage.left}px`;
+        el.current.style.top = `${box.top - stage.top}px`;
+        el.current.style.width = `${box.width}px`;
+        el.current.style.height = `${box.height}px`;
+        el.current.style.borderRadius = `${box.height / 2}px`;
+      }
+      frame = requestAnimationFrame(loop);
+    };
+    frame = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(frame);
+  }, [host]);
+  if (!host) return null;
+  return createPortal(
+    <div
+      ref={el}
+      style={{
+        position: "absolute",
+        pointerEvents: "none",
+        overflow: "hidden",
+        opacity: visible ? 0.85 : 0,
+        transition: "opacity 500ms ease-out",
+        WebkitMaskImage: FROM_BOTTOM,
+        maskImage: FROM_BOTTOM,
+      }}
+    >
+      {/* The same aurora as the open player, rising from the pill's bottom edge. Paused while hidden. */}
+      <Aurora colorStops={colors} direction="bottom" height={0.5} amplitude={0.45} scale={0.6} layers={1} blend={1} glow={1.3} speed={1} brightness={1.1} mouseInteraction={false} intro={false} paused={!visible} persistKey="pill" />
+    </div>,
+    host,
   );
 };
 
@@ -96,20 +180,45 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
     setAgentDetail(false);
   }, []);
   const artColor = useArtColor(media.art, `${media.title} ${media.artist}`);
+  const artPalette = useArtPalette(media.art, `${media.title} ${media.artist}`);
+  // The Settings applet opens the settings window; the others open inside the island.
+  const openApplet = useCallback(
+    (name: AppletName | null) => {
+      if (name === "settings") {
+        dispatch({ type: "panel:open" });
+        island.collapse();
+        return;
+      }
+      if (name === "agents") {
+        setApplet(null);
+        setPage(AGENTS_PAGE);
+        return;
+      }
+      setApplet(name);
+    },
+    [island],
+  );
   const wantExpand = useRef(false);
 
-  const others = island.activities.filter(isLive);
-  const pagesAllowed = others.length === 0;
   const mediaLive = media.active && media.playing;
   const homeExpanded = expandedId === HOME;
   const present = mediaLive || open || homeExpanded;
-  const shownPage = pagesAllowed ? page : 0;
+  const shownPage = page;
+
+  // The Current tab: while a live activity other than music runs, it is pinned as the first page,
+  // left of Music, Agents and Applets. It is that activity's own open view; the pages follow it.
+  const front = useNotchFront();
+  const lives = island.activities.filter(isLive).sort((a, b) => a.order - b.order);
+  const currentId = lives.find((a) => a.id === expandedId)?.id ?? lives.find((a) => a.id === front)?.id ?? lives[0]?.id ?? null;
+  const offset = currentId ? 1 : 0;
+  const onCurrent = currentId !== null && expandedId === currentId;
+  const dotIndex = onCurrent ? 0 : shownPage + offset;
+  const dotNames = currentId ? ["current", ...PAGES] : [...PAGES];
 
   // --- Opening and closing -------------------------------------------------------------------
 
   const openPages = useCallback(
     (at?: number) => {
-      if (island.activities.some(isLive)) return;
       if (at !== undefined) setPage(at);
       setOpen(true);
       if (island.activities.some((a) => a.id === HOME)) island.expand(HOME);
@@ -131,24 +240,27 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
     wasExpanded.current = homeExpanded;
   }, [homeExpanded, open]);
 
-  // A live activity arriving (a timer just started from the Timer applet, say) takes the island:
-  // it opens on that activity.
+  // A live activity arriving while the pages are open (a timer started from the Timer applet, say)
+  // opens on its Current tab.
+  const liveCount = useRef(lives.length);
   useEffect(() => {
-    if (!pagesAllowed && (open || homeExpanded)) {
-      setOpen(false);
-      setApplet(null);
-      if (homeExpanded) island.expand();
-    }
-  }, [pagesAllowed, open, homeExpanded, island]);
+    const grew = lives.length > liveCount.current;
+    liveCount.current = lives.length;
+    if (!grew || !homeExpanded) return;
+    const newest = [...lives].sort((a, b) => b.order - a.order)[0];
+    setOpen(false);
+    setApplet(null);
+    if (newest) island.expand(newest.id);
+  }, [lives, homeExpanded, island]);
 
   // Wide: an agent at work, or the lyrics beside the player. Tall: the applet drawer, the camera.
   const showAgentDetail = agentsShowDetail({ agents, agentIndex, agentDetail });
   const lyricsShown = lyricsOpen && media.active && shownPage === MUSIC_PAGE;
   const layout = !homeExpanded
     ? "normal"
-    : lyricsShown || (pagesAllowed && shownPage === AGENTS_PAGE && showAgentDetail)
+    : lyricsShown || (shownPage === AGENTS_PAGE && showAgentDetail)
       ? "wide"
-      : pagesAllowed && shownPage === APPLETS_PAGE && (applet === null || applet === "camera" || applet === "todo")
+      : shownPage === APPLETS_PAGE && (applet === null || applet === "camera" || applet === "todo" || applet === "files" || applet === "calculator")
         ? "tall"
         : "normal";
   useEffect(() => setLayout(layout), [layout, setLayout]);
@@ -182,7 +294,12 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
           if (island.presentation === "expanded") return;
           hoverOpened.current = true;
           // A running live activity (a timer, the stopwatch) opens itself; otherwise the pages.
-          if (island.activities.some(isLive)) island.expand();
+          // Resting on a side pill opens that pill's activity; anywhere else, the main one.
+          const over = hoverTarget.el;
+          const left = over?.closest?.(".proland-side-pill")?.getAttribute("data-activity");
+          const right = over?.closest?.('[data-islandcn-hit="bubble"]') ? island.activities.filter(isLive)[1]?.id : undefined;
+          if (left || right) island.expand(left || right);
+          else if (island.activities.some(isLive)) island.expand();
           else openPages();
         }, Math.max(0, settingsRef.current.hoverDelay));
       } else if (hoverOpened.current) {
@@ -194,9 +311,14 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
         }, HOVER_LEAVE_MS);
       }
     };
+    const onPillHover = () => {
+      hoverOpened.current = true;
+    };
     window.addEventListener(HOVER_EVENT, onHover);
+    window.addEventListener(PILL_HOVER_OPEN, onPillHover);
     return () => {
       window.removeEventListener(HOVER_EVENT, onHover);
+      window.removeEventListener(PILL_HOVER_OPEN, onPillHover);
       window.clearTimeout(openTimer);
       window.clearTimeout(leaveTimer);
     };
@@ -212,6 +334,28 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
     setAgentDetail(false);
     setPage(Math.min(PAGES.length - 1, Math.max(0, next)));
   }, []);
+
+  /** Goes to a dot: 0 is the Current tab when there is one; the rest are the pages. */
+  const nav = useRef({ currentId, offset, dotIndex, dotCount: dotNames.length });
+  nav.current = { currentId, offset, dotIndex, dotCount: dotNames.length };
+  const goTo = useCallback(
+    (index: number) => {
+      const { currentId: cur, offset: off, dotCount } = nav.current;
+      const i = Math.min(dotCount - 1, Math.max(0, index));
+      if (cur && i === 0) {
+        island.expand(cur);
+        return;
+      }
+      if (island.presentation === "expanded" && island.activities.some((a) => a.id === HOME) && nav.current.dotIndex >= off) {
+        turnTo(i - off);
+        return;
+      }
+      setApplet(null);
+      setAgentDetail(false);
+      openPages(i - off);
+    },
+    [island, turnTo, openPages],
+  );
 
   // Gesture state lives in refs: the listener is re-registered as the island changes, and a
   // fresh `travel` mid-swipe let the touchpad's momentum turn a second page.
@@ -246,17 +390,17 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
       g.travel += e.deltaX;
       if (Math.abs(g.travel) < SWIPE_DISTANCE) return;
       g.turned = true;
-      if (island.activities.some(isLive)) return;
       if (island.presentation !== "expanded") {
-        openPages();
+        if (nav.current.currentId) island.expand(nav.current.currentId);
+        else openPages();
         return;
       }
-      turnTo(shownPageRef.current + (g.travel > 0 ? 1 : -1));
+      goTo(nav.current.dotIndex + (g.travel > 0 ? 1 : -1));
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || island.activities.some(isLive) || island.presentation !== "expanded") return;
-      if (e.key === "ArrowRight") turnTo(shownPageRef.current + 1);
-      if (e.key === "ArrowLeft") turnTo(shownPageRef.current - 1);
+      if (e.target instanceof HTMLInputElement || island.presentation !== "expanded") return;
+      if (e.key === "ArrowRight") goTo(nav.current.dotIndex + 1);
+      if (e.key === "ArrowLeft") goTo(nav.current.dotIndex - 1);
     };
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKey);
@@ -264,15 +408,15 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
     };
-  }, [island, openPages, turnTo]);
+  }, [island, openPages, goTo]);
 
   // --- Content ---------------------------------------------------------------------------------
 
-  const mediaKey = `${media.active}|${media.title}|${media.artist}|${media.app}|${media.playing}|${media.position}|${media.updated}|${media.duration}|${media.art?.length ?? 0}|${media.canNext}|${media.canPrev}|${artColor}`;
+  const mediaKey = `${media.active}|${media.title}|${media.artist}|${media.app}|${media.playing}|${media.position}|${media.updated}|${media.duration}|${media.art?.length ?? 0}|${media.canNext}|${media.canPrev}|${artColor}|${artPalette.join()}|${settings.playerAurora !== false}|${media.appIcon?.length ?? 0}`;
   const lyrics = state.lyrics;
   const lyricsKey = `${lyricsOpen}|${lyrics?.key}|${lyrics?.status}|${lyrics?.lines.length}`;
   const usageKey = JSON.stringify(state.usage);
-  const otherKey = `${(settings.hiddenApplets ?? []).join()}|${state.cameras.map((c) => c.name + c.builtIn).join()}|${state.net.online}|${state.net.ssid}|${state.net.signal}|${state.net.latency}|${state.net.kind}`;
+  const otherKey = `${state.tray.map((f) => f.id + (f.thumb ? 1 : 0)).join()}|${(settings.hiddenApplets ?? []).join()}|${state.cameras.map((c) => c.name + c.builtIn).join()}|${state.net.online}|${state.net.ssid}|${state.net.signal}|${state.net.latency}|${state.net.kind}`;
 
   // Lyrics are fetched only while their view is open, for the track playing.
   const trackKey = `${media.title}|${media.artist}`;
@@ -295,6 +439,8 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
       expanded: pageContent(PAGES[shownPage], {
         media,
         artColor,
+        artPalette,
+        aurora: settings.playerAurora !== false,
         lyrics,
         lyricsOpen,
         toggleLyrics,
@@ -305,11 +451,12 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
         setAgentDetail,
         usage: state.usage,
         applet,
-        openApplet: setApplet,
+        openApplet: openApplet,
         cameras: state.cameras,
         net: state.net,
         todos: state.todos,
         hiddenApplets: settings.hiddenApplets ?? [],
+        tray: state.tray,
       }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -320,7 +467,8 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
 
   useEffect(() => {
     if (!present) return;
-    island.start(latest.current);
+    const group = groupFor(HOME);
+    island.start(group ? { ...latest.current, group } : latest.current);
     if (wantExpand.current) {
       wantExpand.current = false;
       island.expand(HOME);
@@ -339,5 +487,11 @@ export const HomeIsland = ({ state }: { state: AppState }) => {
     island.update(HOME, { ...content, transition: turned ? "crossfade" : "update" });
   }, [options, present, view, island]);
 
-  return <DotsPill visible={homeExpanded && pagesAllowed && applet === null} page={shownPage} onSelect={turnTo} />;
+  const glowing = settings.playerAurora !== false && mediaLive && island.presentation === "compact" && front === HOME;
+  return (
+    <>
+      <MediaGlow visible={glowing} colors={artPalette} />
+      <DotsPill visible={(homeExpanded && applet === null) || onCurrent} page={dotIndex} names={dotNames} onSelect={goTo} />
+    </>
+  );
 };

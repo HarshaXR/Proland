@@ -9,6 +9,7 @@ import { useActivity } from "@/components/islandcn/use-activity";
 import type { Stopwatch } from "@/shared/types";
 import { dispatch } from "@/shared/use-app-state";
 
+import { RollingClock } from "./rolling-clock";
 import { StopwatchGlyph } from "./pages";
 
 /** The stopwatch from the Applets drawer: a live activity that counts up until it is reset. */
@@ -28,13 +29,13 @@ export const StopwatchIsland = ({ stopwatch }: { stopwatch: Stopwatch }) => {
           leading: <Glyph icon={StopwatchGlyph} color={color} />,
           trailing: (
             <CompactText color={color}>
-              <TickingTime source={source} />
+              <RollingClock source={source} />
             </CompactText>
           ),
         },
         <Glyph icon={StopwatchGlyph} color={color} />,
       ),
-      minimal: <MinimalPair leading={<Glyph icon={StopwatchGlyph} color={color} />} trailing={<CompactText color={color}><TickingTime source={source} /></CompactText>} />,
+      minimal: <MinimalPair leading={<Glyph icon={StopwatchGlyph} color={color} />} trailing={<CompactText color={color}><RollingClock source={source} /></CompactText>} />,
       expanded: {
         leading: (
           <ExpandedSide height={50}>
@@ -60,7 +61,7 @@ export const StopwatchIsland = ({ stopwatch }: { stopwatch: Stopwatch }) => {
               {stopwatch.running ? "Stopwatch" : "Paused"}
             </Caption>
             <ExpandedValue color={color} style={{ marginBottom: -2 }}>
-              <TickingTime source={source} />
+              <RollingClock source={source} />
             </ExpandedValue>
           </div>
         ),

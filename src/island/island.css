@@ -52,3 +52,41 @@ body,
 /* A word lifts a hair as it is sung, and settles once it is. */
 .proland-word { display: inline-block; transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1); }
 @media (prefers-reduced-motion: reduce) { .proland-word { transition: none; } }
+
+/* File tray: the drop zone breathes while a file hovers; new thumbnails pop in; the × gives a little. */
+.proland-drop-zone { animation: proland-drop 1.4s ease-in-out infinite; }
+@keyframes proland-drop { 0%, 100% { background-color: rgba(255, 214, 10, 0.06); } 50% { background-color: rgba(255, 214, 10, 0.14); } }
+.proland-tray-pop { animation: proland-tray-pop 420ms cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+.proland-tray-pop:nth-child(2) { animation-delay: 50ms; }
+.proland-tray-pop:nth-child(3) { animation-delay: 100ms; }
+.proland-tray-pop:nth-child(4) { animation-delay: 150ms; }
+@keyframes proland-tray-pop { from { opacity: 0; transform: translateY(-8px) scale(0.8); } to { opacity: 1; transform: none; } }
+.proland-tray-x { opacity: 0; transition: opacity 160ms ease-out, transform 160ms ease-out; }
+.proland-tray-tile:hover .proland-tray-x, .proland-tray-x:focus-visible { opacity: 1; }
+.proland-tray-x:active { transform: scale(0.88); }
+@media (prefers-reduced-motion: reduce) { .proland-drop-zone, .proland-tray-pop { animation: none; } }
+
+/* The trace of colour under the closed island drifts slowly, like the light behind the player. */
+.proland-media-glow { background-size: 160% 100%; animation: proland-glow 9s ease-in-out infinite alternate; }
+@keyframes proland-glow { from { background-position: 0% 0%; } to { background-position: 100% 0%; } }
+
+/* Calculator keys: a quick press, as on iOS. */
+.proland-calc-key:hover { filter: brightness(1.15); }
+.proland-calc-key:active { filter: brightness(1.4); transform: scale(0.96); }
+@media (prefers-reduced-motion: reduce) { .proland-media-glow { animation: none; } }
+
+/* Rolling digits, as Apple's counting digits move: the old one slides out with a little blur, the
+   new one rolls in from the other side and settles with a slight overshoot. Down for a countdown. */
+@keyframes proland-in-down { from { transform: translateY(-105%); opacity: 0; filter: blur(2px); } 60% { opacity: 1; filter: blur(0); } to { transform: none; opacity: 1; } }
+@keyframes proland-out-down { from { transform: none; opacity: 1; } to { transform: translateY(105%); opacity: 0; filter: blur(2px); } }
+@keyframes proland-in-up { from { transform: translateY(105%); opacity: 0; filter: blur(2px); } 60% { opacity: 1; filter: blur(0); } to { transform: none; opacity: 1; } }
+@keyframes proland-out-up { from { transform: none; opacity: 1; } to { transform: translateY(-105%); opacity: 0; filter: blur(2px); } }
+.proland-roll-in-down { animation: proland-in-down 560ms cubic-bezier(0.34, 1.45, 0.5, 1) both; }
+.proland-roll-out-down { animation: proland-out-down 300ms cubic-bezier(0.5, 0, 0.9, 0.6) both; }
+.proland-roll-in-up { animation: proland-in-up 560ms cubic-bezier(0.34, 1.45, 0.5, 1) both; }
+.proland-roll-out-up { animation: proland-out-up 300ms cubic-bezier(0.5, 0, 0.9, 0.6) both; }
+
+/* The player's buttons: rounded squares (squircles) for the highlight, not circles. */
+.proland-player .icn-button { border-radius: 30% !important; }
+/* The preset's own time row is replaced by Proland's (times and scrubber on one clock). */
+.proland-player [style*="grid-template-columns: minmax(33px"] { visibility: hidden; }

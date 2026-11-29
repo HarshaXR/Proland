@@ -2,6 +2,7 @@
 
 import { type DependencyList, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
+import { groupFor } from "@/island/notch-group";
 import { type ActivityOptions, type ActivityUpdate, useIslandActions } from "@/lib/island";
 
 /** What `useActivity` hands back: ways to poke the activity it owns. */
@@ -49,7 +50,10 @@ export const useActivity = (build: () => ActivityOptions, deps: DependencyList):
 
   useEffect(() => {
     if (options === undefined) return;
-    island.start(latest.current());
+    // Proland: live activities take turns in one island, the others in side pills (island/notch-group).
+    const opts = latest.current();
+    const group = groupFor(opts.id);
+    island.start(group ? { ...opts, group } : opts);
     return () => island.end(id);
   }, [island, id]);
 

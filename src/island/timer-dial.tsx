@@ -6,6 +6,8 @@ import { tabularFigures } from "@/components/islandcn/island-text";
 import { islandAccent, islandFont, islandInk } from "@/components/islandcn/theme";
 import { dispatch, formatDuration } from "@/shared/use-app-state";
 
+import { gradientText } from "./gradient-text";
+
 const MIN = 1;
 const MAX = 180;
 /** Ruler pixels per minute. */
@@ -55,12 +57,26 @@ const Ticks = () => {
  * in the middle, and Start on the right. Scroll (either direction) or drag the ruler; it glides and
  * settles on whole minutes.
  */
-export const TimerDial = () => {
-  const [minutes, setMinutes] = useState(lastMinutes);
+export const TimerDial = ({
+  accent = orange,
+  noun = "timer",
+  onStart,
+  initial,
+}: {
+  /** The pin, the figure and Start take this colour. */
+  accent?: string;
+  /** What Start begins, for its label: "timer", "focus session". */
+  noun?: string;
+  /** Starts it; a timer by default. */
+  onStart?: (minutes: number) => void;
+  /** Minutes to open on; else where the dial was left. */
+  initial?: number;
+} = {}) => {
+  const [minutes, setMinutes] = useState(initial ?? lastMinutes);
   const root = useRef<HTMLDivElement | null>(null);
   const ruler = useRef<HTMLDivElement | null>(null);
   const strip = useRef<HTMLDivElement | null>(null);
-  const motion = useRef({ pos: lastMinutes, target: lastMinutes, frame: 0, snap: 0 });
+  const motion = useRef({ pos: initial ?? lastMinutes, target: initial ?? lastMinutes, frame: 0, snap: 0 });
 
   useEffect(() => {
     const m = motion.current;
@@ -133,7 +149,7 @@ export const TimerDial = () => {
     };
   }, []);
 
-  const start = () => dispatch({ type: "timer:add", label: `${minutes} min timer`, duration: minutes * 60_000 });
+  const start = () => (onStart ? onStart(minutes) : dispatch({ type: "timer:add", label: `${minutes} min timer`, duration: minutes * 60_000 }));
   const long = minutes >= 60;
 
   return (
@@ -148,7 +164,7 @@ export const TimerDial = () => {
           fontSize: long ? 26 : 34,
           fontWeight: 600,
           letterSpacing: -0.5,
-          color: orange,
+          ...gradientText(accent),
           lineHeight: "40px",
         }}
       >
@@ -191,10 +207,10 @@ export const TimerDial = () => {
         </div>
         <div
           aria-hidden="true"
-          style={{ position: "absolute", left: "50%", top: TICK_CENTER - 17, width: 3, height: 34, marginLeft: -1.5, borderRadius: 2, background: orange, boxShadow: `0 0 10px ${orange}` }}
+          style={{ position: "absolute", left: "50%", top: TICK_CENTER - 17, width: 3, height: 34, marginLeft: -1.5, borderRadius: 2, background: accent, boxShadow: `0 0 10px ${accent}` }}
         />
       </div>
-      <IslandRoundButton label={`Start a ${minutes} minute timer`} size={48} color={orange} iconColor="#000" onPress={start}>
+      <IslandRoundButton label={`Start a ${minutes} minute ${noun}`} size={48} color={accent} iconColor="#000" onPress={start}>
         <PlayGlyph size={22} />
       </IslandRoundButton>
     </div>

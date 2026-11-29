@@ -82,6 +82,7 @@ function Poll-Media {
       Emit @{ t = 'art'; key = $artKey; data = $art }
     }
     $out.artKey = $artKey
+    try { Emit-AppIcon $session.SourceAppUserModelId } catch {}
   }
   $json = $out | ConvertTo-Json -Compress
   if ($json -ne $script:lastMedia) { $script:lastMedia = $json; [Console]::Out.WriteLine($json); [Console]::Out.Flush() }
@@ -99,6 +100,10 @@ function Run-Command([string]$line) {
   }
   Poll-Media
 }
+
+# Whether Windows' own volume/brightness pop-up is kept hidden; set by the app.
+$suppressFlyouts = $false
+$suppressUntil = Get-Date
 
 # --- Agents -------------------------------------------------------------------------------------
 
@@ -206,6 +211,9 @@ namespace Proland {
     int GetChannelVolumeLevelScalar(uint channel, out float level);
     int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
     int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    int GetVolumeStepInfo(out uint step, out uint count);
+    int VolumeStepUp(ref Guid context);
+    int VolumeStepDown(ref Guid context);
   }
   [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   interface IMMDevice {
@@ -219,9 +227,107 @@ namespace Proland {
   [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
   class MMDeviceEnumerator { }
 
+  /// <summary>
+  /// Windows 11's volume and brightness pop-up: a XamlExplorerHostIslandWindow hosting a composition
+  /// bridge and a XAML source. Kept minimised while Proland shows these changes itself, the way
+  /// HideVolumeOSD and the Windhawk mod do; restored when that is turned off.
+  /// </summary>
+  public static class Flyout {
+    delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    static readonly System.Collections.Generic.List<IntPtr> hidden = new System.Collections.Generic.List<IntPtr>();
+
+    static string ClassOf(IntPtr hwnd) {
+      var name = new System.Text.StringBuilder(256);
+      GetClassName(hwnd, name, name.Capacity);
+      return name.ToString();
+    }
+
+    /// <summary>Minimises the pop-up if it is showing; returns how many windows it hid.</summary>
+    public static int Hide() {
+      int count = 0;
+      EnumWindows((hwnd, l) => {
+        if (ClassOf(hwnd) != "XamlExplorerHostIslandWindow" || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+        var bridge = FindWindowEx(hwnd, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null);
+        if (bridge == IntPtr.Zero || FindWindowEx(bridge, IntPtr.Zero, "DesktopWindowXamlSource", null) == IntPtr.Zero) return true;
+        RECT r;
+        if (!GetWindowRect(hwnd, out r)) return true;
+        int w = r.Right - r.Left, h = r.Bottom - r.Top;
+        // Pop-up sized only: never a menu, a panel or anything large that shares the class.
+        if (w <= 0 || h <= 0 || w > 900 || h > 320) return true;
+        ShowWindow(hwnd, 6); // SW_MINIMIZE
+        if (!hidden.Contains(hwnd)) hidden.Add(hwnd);
+        count++;
+        return true;
+      }, IntPtr.Zero);
+      return count;
+    }
+
+    /// <summary>Gives back what was hidden: restored, then hidden until Windows next shows it.</summary>
+    public static void Restore() {
+      foreach (var hwnd in hidden) { ShowWindow(hwnd, 9); ShowWindow(hwnd, 0); }
+      hidden.Clear();
+    }
+  }
+
+  /// <summary>
+  /// The volume keys, taken before Windows sees them: the volume is stepped here instead, so
+  /// Windows never shows its own pop-up and the island shows the change. Off unless enabled.
+  /// </summary>
+  public static class VolumeKeys {
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    static IntPtr hook = IntPtr.Zero;
+    static HookProc proc;
+    public static volatile bool Enabled;
+
+    public static void Start() {
+      if (proc != null) return;
+      proc = OnKey;
+      var t = new System.Threading.Thread(() => {
+        hook = SetWindowsHookEx(13, proc, GetModuleHandle(null), 0); // WH_KEYBOARD_LL
+        MSG m;
+        while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+      });
+      t.IsBackground = true;
+      t.SetApartmentState(System.Threading.ApartmentState.MTA);
+      t.Start();
+    }
+
+    static IntPtr OnKey(int code, IntPtr wParam, IntPtr lParam) {
+      if (code >= 0 && Enabled) {
+        int vk = Marshal.ReadInt32(lParam);
+        if (vk == 0xAF || vk == 0xAE || vk == 0xAD) {
+          int msg = wParam.ToInt32();
+          if (msg == 0x100 || msg == 0x104) {
+            try { if (vk == 0xAF) Audio.StepUp(); else if (vk == 0xAE) Audio.StepDown(); else Audio.ToggleMute(); } catch { }
+          }
+          return (IntPtr)1; // handled: Windows never sees the key, so shows no pop-up
+        }
+      }
+      return CallNextHookEx(hook, code, wParam, lParam);
+    }
+  }
+
+  public static class Keys {
+    [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+    public static bool CapsLock() { return (GetKeyState(0x14) & 1) == 1; }
+  }
+
   public static class Audio {
-    static IAudioEndpointVolume endpoint;
-    static DateTime openedAt;
+    [ThreadStatic] static IAudioEndpointVolume endpoint;
+    [ThreadStatic] static DateTime openedAt;
 
     static IAudioEndpointVolume Endpoint() {
       if (endpoint == null || (DateTime.UtcNow - openedAt).TotalSeconds > 3) {
@@ -237,6 +343,10 @@ namespace Proland {
       return endpoint;
     }
 
+    public static void StepUp() { var g = Guid.Empty; var e = Endpoint(); bool m; e.GetMute(out m); if (m) e.SetMute(false, ref g); e.VolumeStepUp(ref g); }
+    public static void StepDown() { var g = Guid.Empty; Endpoint().VolumeStepDown(ref g); }
+    public static void ToggleMute() { var g = Guid.Empty; var e = Endpoint(); bool m; e.GetMute(out m); e.SetMute(!m, ref g); }
+
     /// <summary>"level|muted", level 0 to 100.</summary>
     public static string Read() {
       var e = Endpoint();
@@ -251,13 +361,16 @@ namespace Proland {
 "@
 $audioReady = $false
 try { Add-Type -TypeDefinition $audioSource -Language CSharp -ErrorAction Stop; $audioReady = $true } catch {}
+if ($audioReady) { try { [Proland.VolumeKeys]::Start() } catch {} }
 
 $lastVolume = ''
 function Poll-Volume {
   if (-not $script:audioReady) { return }
   $now = [Proland.Audio]::Read()
   if ($now -eq $script:lastVolume) { return }
+  $first = $script:lastVolume -eq ''
   $script:lastVolume = $now
+  if (-not $first) { $script:suppressUntil = (Get-Date).AddMilliseconds(1500) }
   $parts = $now.Split('|')
   [Console]::Out.WriteLine((@{ t = 'volume'; level = [int]$parts[0]; muted = ($parts[1] -eq '1') } | ConvertTo-Json -Compress)); [Console]::Out.Flush()
 }
@@ -277,7 +390,80 @@ function Poll-Brightness {
   if ($events.Count -eq 0) { return }
   $level = [int]$events[-1].SourceEventArgs.NewEvent.Brightness
   $events | Remove-Event
+  $script:suppressUntil = (Get-Date).AddMilliseconds(1500)
   [Console]::Out.WriteLine((@{ t = 'brightness'; level = $level } | ConvertTo-Json -Compress)); [Console]::Out.Flush()
+}
+
+# --- Caps Lock, Bluetooth, app icons ------------------------------------------------------------
+
+$lastCaps = $null
+function Poll-Caps {
+  if (-not $script:audioReady) { return }
+  $on = [Proland.Keys]::CapsLock()
+  if ($on -eq $script:lastCaps) { return }
+  $first = $null -eq $script:lastCaps
+  $script:lastCaps = $on
+  Emit @{ t = 'caps'; on = $on; initial = $first }
+}
+
+$btReady = $false
+try {
+  [void][Windows.Devices.Bluetooth.BluetoothDevice, Windows.Devices.Bluetooth, ContentType = WindowsRuntime]
+  [void][Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices.Bluetooth, ContentType = WindowsRuntime]
+  [void][Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType = WindowsRuntime]
+  [void][Windows.Devices.Enumeration.DeviceInformationCollection, Windows.Devices.Enumeration, ContentType = WindowsRuntime]
+  $btSelectors = @(
+    [Windows.Devices.Bluetooth.BluetoothDevice]::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected),
+    [Windows.Devices.Bluetooth.BluetoothLEDevice]::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected)
+  )
+  $btReady = $true
+} catch {}
+$lastBt = $null
+function Poll-Bluetooth {
+  if (-not $script:btReady) { return }
+  $names = @()
+  foreach ($sel in $script:btSelectors) {
+    $found = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($sel)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
+    foreach ($d in $found) { if ($d.Name -and $names -notcontains $d.Name) { $names += $d.Name } }
+  }
+  $key = ($names | Sort-Object) -join '|'
+  if ($key -eq $script:lastBt) { return }
+  $first = $null -eq $script:lastBt
+  $script:lastBt = $key
+  Emit @{ t = 'bluetooth'; devices = @($names); initial = $first }
+}
+
+# The icon of the app that is playing: its tile logo for packaged and web apps, else the icon of
+# its running program.
+$iconsDone = @{}
+Add-Type -AssemblyName System.Drawing
+function Emit-AppIcon([string]$aumid) {
+  if (-not $aumid -or $script:iconsDone.ContainsKey($aumid)) { return }
+  $script:iconsDone[$aumid] = $true
+  $data = $null
+  try {
+    [void][Windows.ApplicationModel.AppInfo, Windows.ApplicationModel, ContentType = WindowsRuntime]
+    $info = [Windows.ApplicationModel.AppInfo]::GetFromAppUserModelId($aumid)
+    $ref = $info.DisplayInfo.GetLogo((New-Object Windows.Foundation.Size 64, 64))
+    $stream = Await ($ref.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+    $net = $asStreamForRead.Invoke($null, @($stream))
+    $mem = New-Object System.IO.MemoryStream
+    $net.CopyTo($mem); $net.Dispose()
+    if ($mem.Length -gt 0) { $data = 'data:image/png;base64,' + [Convert]::ToBase64String($mem.ToArray()) }
+  } catch {}
+  if (-not $data) {
+    try {
+      $name = ($aumid -split '!')[0] -replace '\.exe$', ''
+      $proc = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+      if ($proc) {
+        $bmp = ([System.Drawing.Icon]::ExtractAssociatedIcon($proc.Path)).ToBitmap()
+        $mem = New-Object System.IO.MemoryStream
+        $bmp.Save($mem, [System.Drawing.Imaging.ImageFormat]::Png)
+        $data = 'data:image/png;base64,' + [Convert]::ToBase64String($mem.ToArray())
+      }
+    } catch {}
+  }
+  Emit @{ t = 'appicon'; app = $aumid; data = $data }
 }
 
 # --- Loop ---------------------------------------------------------------------------------------
@@ -291,13 +477,23 @@ while ($true) {
   while ($pending.IsCompleted) {
     $line = $pending.Result
     if ($null -eq $line) { exit 0 }  # the app closed our stdin
-    try { Run-Command $line } catch {}
+    if ($line.StartsWith('suppress ')) {
+      $script:suppressFlyouts = $line.EndsWith('1')
+      if ($script:audioReady) { [Proland.VolumeKeys]::Enabled = $script:suppressFlyouts }
+      if (-not $script:suppressFlyouts -and $script:audioReady) { try { [Proland.Flyout]::Restore() } catch {} }
+    } else {
+      try { Run-Command $line } catch {}
+    }
     $pending = $stdin.ReadLineAsync()
   }
   try { Poll-Volume } catch {}
+  try { Poll-Caps } catch {}
   try { Poll-Brightness } catch {}
+  # Just after a change, Windows shows its pop-up: catch it as it appears.
+  if ($suppressFlyouts -and $audioReady -and (Get-Date) -lt $suppressUntil) { try { [void][Proland.Flyout]::Hide() } catch {} }
   if ($tick % 5 -eq 0) { try { Poll-Media } catch {} }
   if ($tick % 30 -eq 0) { try { Poll-Agents } catch {} }
+  if ($tick % 20 -eq 0) { try { Poll-Bluetooth } catch {} }
   $tick++
   Start-Sleep -Milliseconds 100
 }

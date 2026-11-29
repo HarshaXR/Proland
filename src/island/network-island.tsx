@@ -62,7 +62,9 @@ const NetActivity = ({ net, alertKey }: { net: NetState; alertKey: number }) => 
   );
 
   useEffect(() => {
-    if (alertKey > 0 && controls.id) controls.alert();
+    // Shown inline in the pill: no expanding alert.
+    void alertKey;
+    void controls;
   }, [alertKey, controls]);
 
   return null;
