@@ -251,7 +251,7 @@
     <header class="bar" id="bar">
       <div class="bar-inner">
         <a class="wordmark" href="#top" aria-label="Proland home"><i></i>Proland</a>
-        <a class="btn btn-sm" href="#buy">Buy <span class="price">₹199</span></a>
+        <a class="btn btn-sm" href="https://github.com/HarshaXR/Proland/releases/latest/download/Proland-Setup.exe">Buy <span class="price">₹199</span></a>
       </div>
     </header>
 
@@ -261,7 +261,7 @@
         <h1>An island at the top of your screen.</h1>
         <p class="lede">Timers, alarms, the song that's playing and the AI agents working for you, gathered into one quiet black shape that opens when you need it.</p>
         <div class="cta">
-          <a class="btn btn-lg" href="#buy">Purchase <span class="price">₹199</span></a>
+          <a class="btn btn-lg" href="https://github.com/HarshaXR/Proland/releases/latest/download/Proland-Setup.exe">Purchase <span class="price">₹199</span></a>
           <span class="fine">One-time purchase · Windows 11</span>
         </div>
 
@@ -354,8 +354,8 @@
             <li>Island and notch styles</li>
             <li>Free updates</li>
           </ul>
-          <!-- Point this at your checkout (a Razorpay or Stripe payment link, say). -->
-          <a class="btn btn-lg" id="purchase" href="#buy" data-checkout="">Purchase <span class="price">₹199</span></a>
+          <!-- For now every Purchase button downloads the installer from the latest GitHub release. -->
+          <a class="btn btn-lg" id="purchase" href="https://github.com/HarshaXR/Proland/releases/latest/download/Proland-Setup.exe">Purchase <span class="price">₹199</span></a>
         </div>
       </section>
     </main>
@@ -440,14 +440,6 @@
       }, 2600);
       addEventListener("resize", () => show(order[i]));
 
-      // Purchase: hand off to a checkout link once one is set on the button.
-      document.getElementById("purchase").addEventListener("click", (e) => {
-        const url = e.currentTarget.dataset.checkout;
-        if (url) {
-          e.preventDefault();
-          location.href = url;
-        }
-      });
     </script>
   </body>
 </html>
