@@ -1,8 +1,12 @@
 # Builds the Windows installer and publishes it as a GitHub release when a version tag is pushed.
 # The installed app updates itself from these releases.
 #
-#   npm version patch        # bumps package.json and makes the tag, e.g. v0.1.1
+#   npm version patch        # bumps package.json and makes the tag, e.g. v0.1.2
 #   git push --follow-tags
+#
+# The release is created as a draft before anything is uploaded: electron-builder uploads its files
+# in parallel, and left to create the release itself, two uploads raced and made two releases for
+# one tag (the installer in one, its .blockmap in the other), which broke download links and updates.
 name: Release
 
 on:
@@ -15,6 +19,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,6 +29,9 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
-      - run: npm run release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the draft release
+        run: gh release create "$env:TAG" --draft --title "$env:TAG" --notes "Proland $env:TAG" --repo "${{ github.repository }}"
+      - name: Build and upload into the draft
+        run: npm run release
+      - name: Publish the release
+        run: gh release edit "$env:TAG" --draft=false --latest --repo "${{ github.repository }}"
