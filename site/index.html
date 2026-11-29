@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Proland: an island for Windows</title>
+    <meta name="description" content="Proland puts a living island at the top of your Windows screen: timers, alarms, now playing with synced lyrics, your AI agents and quick applets. ₹199, once." />
+    <style>
+      :root {
+        --ink: #1d1d1f;
+        --ink-2: #6e6e73;
+        --ink-3: #a1a1a6;
+        --paper: #fbfbfd;
+        --card: #ffffff;
+        --line: rgba(0, 0, 0, 0.08);
+        --blue: #0071e3;
+        --blue-press: #0062c4;
+        --radius: 22px;
+        /* Critically damped feel for everything that settles; a quick ease for presses. */
+        --settle: cubic-bezier(0.32, 0.72, 0, 1);
+        color-scheme: light;
+      }
+      * { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 100%/1.5 system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; text-decoration: none; }
+
+      /* --- Bar: a translucent layer the page scrolls under --------------------------------- */
+      .bar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: rgba(251, 251, 253, 0.72);
+        backdrop-filter: blur(20px) saturate(180%);
+        -webkit-backdrop-filter: blur(20px) saturate(180%);
+        transition: box-shadow 300ms var(--settle);
+      }
+      .bar.scrolled { box-shadow: 0 1px 0 var(--line); }
+      .bar-inner {
+        max-width: 1040px;
+        margin: 0 auto;
+        height: 52px;
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .wordmark { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; }
+      .wordmark i { display: block; width: 26px; height: 10px; border-radius: 99px; background: #000; }
+
+      /* --- Buttons: feedback on press, at once ---------------------------------------------- */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 0;
+        border-radius: 999px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        background: var(--blue);
+        color: #fff;
+        transition: transform 100ms ease-out, background-color 160ms ease-out;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .btn:hover { background: #0077ed; }
+      .btn:active { transform: scale(0.97); background: var(--blue-press); }
+      .btn:focus-visible { outline: 3px solid rgba(0, 113, 227, 0.4); outline-offset: 3px; }
+      .btn-sm { height: 30px; padding: 0 14px; font-size: 13px; }
+      .btn-lg { height: 50px; padding: 0 28px; font-size: 17px; }
+      .btn .price { opacity: 0.85; font-weight: 500; }
+
+      /* --- Hero ------------------------------------------------------------------------------- */
+      .hero { max-width: 1040px; margin: 0 auto; padding: 56px 24px 24px; text-align: center; }
+      .eyebrow { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+      h1 {
+        margin: 0 auto;
+        max-width: 12ch;
+        font-size: clamp(2.75rem, 7vw, 5rem);
+        line-height: 1.03;
+        letter-spacing: -0.035em;
+        font-weight: 700;
+      }
+      .lede {
+        margin: 20px auto 0;
+        max-width: 34rem;
+        font-size: clamp(1.06rem, 1.8vw, 1.3rem);
+        line-height: 1.45;
+        letter-spacing: -0.005em;
+        color: var(--ink-2);
+      }
+      .cta { margin-top: 32px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+      .fine { font-size: 13px; color: var(--ink-3); }
+
+      /* --- The screen with the living island ---------------------------------------------- */
+      .screen {
+        position: relative;
+        max-width: 880px;
+        margin: 56px auto 0;
+        aspect-ratio: 16 / 9;
+        border-radius: 28px;
+        overflow: hidden;
+        background:
+          radial-gradient(120% 90% at 15% 10%, #8ab4ff 0%, transparent 55%),
+          radial-gradient(90% 80% at 90% 20%, #f3a7c9 0%, transparent 55%),
+          radial-gradient(120% 100% at 50% 110%, #b59cff 0%, transparent 60%),
+          #dfe6ff;
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 40px 80px -30px rgba(40, 40, 90, 0.45), 0 0 0 1px var(--line);
+      }
+      .screen::after {
+        /* a hint of a taskbar, so it reads as a Windows desktop */
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 7%;
+        background: rgba(255, 255, 255, 0.45);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+      }
+      .island {
+        position: absolute;
+        top: 3.2%;
+        left: 50%;
+        width: 120px;
+        height: 36px;
+        border-radius: 18px;
+        background: #000;
+        transform: translateX(-50%);
+        will-change: width, height, border-radius;
+        box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+        color: #fff;
+        font-size: 14px;
+      }
+      .state {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        transition: opacity 220ms ease-out;
+        pointer-events: none;
+      }
+      .state.on { opacity: 1; transition-delay: 160ms; }
+      .row { position: absolute; left: 14px; right: 14px; top: 0; height: 36px; display: flex; align-items: center; justify-content: space-between; }
+      .orange { color: #ff9f0a; }
+      .mono { font-variant-numeric: tabular-nums; font-weight: 600; }
+      .ring { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid #ff9f0a; border-right-color: rgba(255, 159, 10, 0.25); }
+      .art { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #ff5f8f, #ffb26b 60%, #7c5cff); }
+      .bars { display: flex; gap: 2.5px; align-items: center; height: 16px; }
+      .bars b { display: block; width: 3px; border-radius: 2px; background: #ff7aa8; animation: eq 900ms ease-in-out infinite; }
+      .bars b:nth-child(2) { animation-delay: -300ms; }
+      .bars b:nth-child(3) { animation-delay: -600ms; }
+      .bars b:nth-child(4) { animation-delay: -150ms; }
+      @keyframes eq { 0%, 100% { height: 5px; } 50% { height: 16px; } }
+
+      .player { position: absolute; inset: 18px 20px; display: grid; grid-template-columns: 56px 1fr auto; grid-template-rows: auto auto 1fr; column-gap: 14px; row-gap: 12px; }
+      .player .cover { width: 56px; height: 56px; border-radius: 13px; background: linear-gradient(135deg, #ff5f8f, #ffb26b 60%, #7c5cff); }
+      .player h4 { margin: 6px 0 0; font-size: 15px; line-height: 1.2; }
+      .player p { margin: 2px 0 0; font-size: 13px; color: #98989d; }
+      .lbadge { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border: 1.25px solid #98989d; border-radius: 4px; font-size: 10px; font-weight: 700; color: #98989d; vertical-align: 1px; }
+      .track { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 11px; color: #98989d; }
+      .track span { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+      .track span::before { content: ""; display: block; height: 100%; width: 42%; background: #fff; border-radius: 3px; }
+      .controls { grid-column: 1 / -1; display: flex; justify-content: center; gap: 46px; font-size: 22px; }
+
+      .agent { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 6px; text-align: center; }
+      .agent .usage {
+        width: 62px;
+        height: 62px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: conic-gradient(#e07a5a 0 72%, rgba(224, 122, 90, 0.2) 72% 100%);
+        -webkit-mask: radial-gradient(circle, transparent 25px, #000 26px);
+        mask: radial-gradient(circle, transparent 25px, #000 26px);
+      }
+      .agent .mark { position: absolute; margin-top: -22px; width: 28px; height: 28px; }
+      .agent strong { font-size: 14px; }
+      .agent small { font-size: 12px; color: #e07a5a; }
+
+      /* --- Features ---------------------------------------------------------------------- */
+      section { max-width: 1040px; margin: 0 auto; padding: 96px 24px 0; }
+      h2 {
+        margin: 0 0 40px;
+        text-align: center;
+        font-size: clamp(2rem, 4.5vw, 3rem);
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+      }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .tile {
+        background: var(--card);
+        border-radius: var(--radius);
+        padding: 26px 24px 28px;
+        box-shadow: 0 0 0 1px var(--line), 0 12px 30px -18px rgba(0, 0, 0, 0.18);
+      }
+      .tile .glyph { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-size: 20px; color: #fff; margin-bottom: 18px; }
+      .tile h3 { margin: 0 0 6px; font-size: 19px; letter-spacing: -0.015em; line-height: 1.25; }
+      .tile p { margin: 0; color: var(--ink-2); font-size: 15px; line-height: 1.5; }
+
+      /* --- Price ------------------------------------------------------------------------- */
+      .price-card {
+        max-width: 460px;
+        margin: 0 auto;
+        text-align: center;
+        background: var(--card);
+        border-radius: 28px;
+        padding: 44px 32px 36px;
+        box-shadow: 0 0 0 1px var(--line), 0 30px 60px -30px rgba(0, 0, 0, 0.25);
+      }
+      .amount { font-size: 64px; font-weight: 700; letter-spacing: -0.04em; line-height: 1; margin: 8px 0 6px; }
+      .amount sup { font-size: 0.42em; font-weight: 600; vertical-align: 0.95em; margin-right: 2px; letter-spacing: 0; }
+      .price-card ul { list-style: none; padding: 0; margin: 24px 0 28px; text-align: left; display: grid; gap: 10px; color: var(--ink-2); font-size: 15px; }
+      .price-card li { display: flex; gap: 10px; }
+      .price-card li::before { content: "✓"; color: var(--blue); font-weight: 700; }
+      .price-card .btn { width: 100%; }
+
+      footer { max-width: 1040px; margin: 0 auto; padding: 80px 24px 48px; text-align: center; font-size: 12px; color: var(--ink-3); }
+
+      /* --- Small screens ------------------------------------------------------------------ */
+      @media (max-width: 820px) {
+        .grid { grid-template-columns: 1fr 1fr; }
+        .screen { border-radius: 20px; }
+      }
+      @media (max-width: 540px) {
+        .grid { grid-template-columns: 1fr; }
+        .hero { padding-top: 36px; }
+        .screen { aspect-ratio: 4 / 5; }
+      }
+
+      /* --- Reduced motion: fades, no springs ------------------------------------------------ */
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        .bars b { animation: none; height: 10px; }
+        .btn:active { transform: none; }
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        .bar { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar" id="bar">
+      <div class="bar-inner">
+        <a class="wordmark" href="#top" aria-label="Proland home"><i></i>Proland</a>
+        <a class="btn btn-sm" href="#buy">Buy <span class="price">₹199</span></a>
+      </div>
+    </header>
+
+    <main id="top">
+      <div class="hero">
+        <p class="eyebrow">Proland for Windows</p>
+        <h1>An island at the top of your screen.</h1>
+        <p class="lede">Timers, alarms, the song that's playing and the AI agents working for you, gathered into one quiet black shape that opens when you need it.</p>
+        <div class="cta">
+          <a class="btn btn-lg" href="#buy">Purchase <span class="price">₹199</span></a>
+          <span class="fine">One-time purchase · Windows 11</span>
+        </div>
+
+        <div class="screen" aria-label="The island changing between a timer, a song and an agent">
+          <div class="island" id="island">
+            <div class="state" data-state="idle"></div>
+            <div class="state" data-state="timer">
+              <div class="row"><span class="ring"></span><span class="orange mono">24:59</span></div>
+            </div>
+            <div class="state" data-state="music">
+              <div class="player">
+                <div class="cover"></div>
+                <div>
+                  <h4>Midnight Drive<span class="lbadge">L</span></h4>
+                  <p>Neon Coast · Spotify</p>
+                </div>
+                <div class="bars" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+                <div class="track">1:32<span></span>−2:08</div>
+                <div class="controls" aria-hidden="true"><span>⏮</span><span>⏸</span><span>⏭</span></div>
+              </div>
+            </div>
+            <div class="state" data-state="agent">
+              <div class="agent">
+                <div class="usage"></div>
+                <svg class="mark" viewBox="-25 -25 50 50" aria-hidden="true">
+                  <g fill="#e07a5a">
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(45)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(90)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(135)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(180)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(225)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(270)" />
+                    <rect x="-2" y="-21" width="4" height="15" rx="2" transform="rotate(315)" />
+                    <circle r="6" />
+                  </g>
+                </svg>
+                <strong>Claude Code · proland</strong>
+                <small>72% left · resets 4:10 PM</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <section aria-labelledby="features">
+        <h2 id="features">Everything, one glance away.</h2>
+        <div class="grid">
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#ffb340, #ff9500)">⏱</div>
+            <h3>Timers and alarms</h3>
+            <p>Scroll a dial to set a timer. Alarms open the island and ring until you stop or snooze them.</p>
+          </article>
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#ff6b8a, #ff2d55)">♪</div>
+            <h3>Now playing, with lyrics</h3>
+            <p>Whatever is playing, from any app. Press L for synced lyrics that fill line by line as they're sung.</p>
+          </article>
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#ee9474, #d0603e)">✦</div>
+            <h3>Your AI agents</h3>
+            <p>See which agents are working and on what, how much usage is left, and reply right from the island.</p>
+          </article>
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#5ac8fa, #0a84ff)">▦</div>
+            <h3>Applets</h3>
+            <p>Camera preview, stopwatch, network status and a to-do list, in a drawer you arrange yourself.</p>
+          </article>
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#7d7aff, #5e5ce6)">◗</div>
+            <h3>Island or notch</h3>
+            <p>A floating pill, or a notch joined to the top edge with the curve and depth you choose.</p>
+          </article>
+          <article class="tile">
+            <div class="glyph" style="background: linear-gradient(#4cd964, #28a745)">↺</div>
+            <h3>Made to be touched</h3>
+            <p>Open it on hover, swipe between pages with two fingers, and watch every change spring into place.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="buy" aria-labelledby="price-title">
+        <div class="price-card">
+          <h2 id="price-title" style="margin: 0; font-size: 28px">Proland</h2>
+          <div class="amount"><sup>₹</sup>199</div>
+          <div class="fine">Pay once. Yours to keep.</div>
+          <ul>
+            <li>The island, with every applet</li>
+            <li>Media, lyrics and AI agent status</li>
+            <li>Island and notch styles</li>
+            <li>Free updates</li>
+          </ul>
+          <!-- Point this at your checkout (a Razorpay or Stripe payment link, say). -->
+          <a class="btn btn-lg" id="purchase" href="#buy" data-checkout="">Purchase <span class="price">₹199</span></a>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>Proland · An island for Windows · Built with islandcn</p>
+    </footer>
+
+    <script>
+      // The bar gains its hairline only once the page scrolls under it.
+      const bar = document.getElementById("bar");
+      const onScroll = () => bar.classList.toggle("scrolled", window.scrollY > 4);
+      addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+
+      // The island: a critically damped spring on each dimension (no overshoot, ~0.45 s response),
+      // re-targeted from wherever it is, so a change mid-flight never jumps.
+      const island = document.getElementById("island");
+      const states = [...island.querySelectorAll(".state")];
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+
+      const shapes = (wide) => ({
+        idle: { w: 120, h: 36, r: 18 },
+        timer: { w: 210, h: 36, r: 18 },
+        music: { w: Math.min(wide - 32, 380), h: 176, r: 44 },
+        agent: { w: Math.min(wide - 32, 300), h: 150, r: 40 },
+      });
+      const order = ["idle", "timer", "music", "idle", "agent"];
+
+      const RESPONSE = 0.45; // seconds, as Apple's spring response
+      const k = Math.pow((2 * Math.PI) / RESPONSE, 2); // stiffness for unit mass
+      const c = 2 * Math.sqrt(k); // damping ratio 1: critically damped
+
+      const springs = { w: { x: 120, v: 0 }, h: { x: 36, v: 0 }, r: { x: 18, v: 0 } };
+      let target = { w: 120, h: 36, r: 18 };
+      let last = 0;
+      let running = false;
+
+      const draw = () => {
+        island.style.width = springs.w.x + "px";
+        island.style.height = springs.h.x + "px";
+        island.style.borderRadius = springs.r.x + "px";
+      };
+      const step = (t) => {
+        const dt = Math.min(0.032, (t - last) / 1000 || 0.016);
+        last = t;
+        let moving = false;
+        for (const key of ["w", "h", "r"]) {
+          const s = springs[key];
+          const a = -k * (s.x - target[key]) - c * s.v;
+          s.v += a * dt;
+          s.x += s.v * dt;
+          if (Math.abs(s.x - target[key]) > 0.05 || Math.abs(s.v) > 0.05) moving = true;
+          else { s.x = target[key]; s.v = 0; }
+        }
+        draw();
+        if (moving) requestAnimationFrame(step);
+        else running = false;
+      };
+
+      let i = 0;
+      const show = (name) => {
+        const screen = island.parentElement.getBoundingClientRect();
+        target = shapes(screen.width)[name];
+        states.forEach((el) => el.classList.toggle("on", el.dataset.state === name));
+        if (reduce.matches) {
+          for (const key of ["w", "h", "r"]) springs[key].x = target[key];
+          draw();
+          return;
+        }
+        if (!running) {
+          running = true;
+          last = performance.now();
+          requestAnimationFrame(step);
+        }
+      };
+      show("idle");
+      setInterval(() => {
+        if (document.hidden) return;
+        i = (i + 1) % order.length;
+        show(order[i]);
+      }, 2600);
+      addEventListener("resize", () => show(order[i]));
+
+      // Purchase: hand off to a checkout link once one is set on the button.
+      document.getElementById("purchase").addEventListener("click", (e) => {
+        const url = e.currentTarget.dataset.checkout;
+        if (url) {
+          e.preventDefault();
+          location.href = url;
+        }
+      });
+    </script>
+  </body>
+</html>

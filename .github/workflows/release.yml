@@ -1,0 +1,27 @@
+# Builds the Windows installer and publishes it as a GitHub release when a version tag is pushed.
+# The installed app updates itself from these releases.
+#
+#   npm version patch        # bumps package.json and makes the tag, e.g. v0.1.1
+#   git push --follow-tags
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

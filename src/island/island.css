@@ -1,0 +1,54 @@
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+@keyframes proland-breathe {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.proland-breathe { animation: proland-breathe 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .proland-breathe { animation: none; } }
+
+/* Applet icons give a little under a press, and spring back. */
+.proland-app-icon > span:first-child { transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.proland-app-icon:hover > span:first-child { transform: scale(1.04); }
+.proland-app-icon:active > span:first-child { transform: scale(0.9); transition-duration: 120ms; }
+
+/* The player's buttons: a soft light under the pointer, a squish under a press, and the glyph
+   popping in when it changes (play to pause). */
+.proland-player .icn-button {
+  transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 220ms ease-out, filter 220ms ease-out !important;
+}
+.proland-player .icn-button:hover:not(:disabled) { background-color: rgba(255, 255, 255, 0.1) !important; }
+.proland-player .icn-button:active:not(:disabled) { transform: scale(0.84) !important; transition-duration: 110ms !important; }
+.proland-player .icn-button svg { animation: proland-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes proland-pop {
+  from { transform: scale(0.6); opacity: 0.2; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* To Do rows slide in as they are made; thin scrollbars for the list. */
+.proland-todo-row { animation: proland-row-in 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes proland-row-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.proland-scroll::-webkit-scrollbar { width: 4px; }
+.proland-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 2px; }
+.proland-scroll::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .proland-player .icn-button svg, .proland-todo-row { animation: none; }
+}
+
+/* A word lifts a hair as it is sung, and settles once it is. */
+.proland-word { display: inline-block; transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .proland-word { transition: none; } }
